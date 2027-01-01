@@ -267,22 +267,15 @@ enum NilConfigGuard {
         guard let methods = class_copyMethodList(cls, &count) else { return }
         defer { free(methods) }
 
+        let targetSel = NSSelectorFromString("setConfiguration:")
+        let targetName = NSStringFromSelector(targetSel)
         for i in 0..<Int(count) {
             let m = methods[i]
-            guard method_getNumberOfArguments(m) == 3 else { continue }
-            let retType = method_copyReturnType(m)
-            let isVoid = String(cString: retType) == "v"
-            free(retType)
-            guard isVoid else { continue }
-            guard let argType = method_copyArgumentType(m, 2) else { continue }
-            let firstChar = String(cString: argType).first
-            free(argType)
-            guard firstChar == "@" || firstChar == "#" else { continue }
-
             let sel = method_getName(m)
-            let selName = NSStringFromSelector(sel)
+            guard sel == targetSel, method_getNumberOfArguments(m) == 3 else { continue }
+
             let origIMP = method_getImplementation(m)
-            originalIMPs[selName] = origIMP
+            originalIMPs[targetName] = origIMP
 
             let block: @convention(block) (AnyObject, UnsafeRawPointer?) -> Void = { selfObj, argPtr in
                 var finalPtr = argPtr
@@ -290,14 +283,24 @@ enum NilConfigGuard {
                 if argPtr == nil {
                     clearHolder = UIBackgroundConfiguration.clear()
                     finalPtr = clearHolder.map { UnsafeRawPointer(Unmanaged.passUnretained($0 as AnyObject).toOpaque()) }
+                    var chain: [String] = []
+                    if let view = selfObj as? UIView {
+                        var cur: UIView? = view
+                        while let v = cur {
+                            chain.append(String(describing: type(of: v)))
+                            cur = v.superview
+                        }
+                    } else {
+                        chain.append(String(describing: type(of: selfObj)))
+                    }
                     let stack = Thread.callStackSymbols.joined(separator: "\n")
-                    let entry = "[NilConfigGuard] \(selName) called with nil configuration\n\(stack)\n\n"
+                    let entry = "[NilConfigGuard] \(targetName) called with nil configuration\nsuperviewChain: \(chain.joined(separator: \" < \"))\n\(stack)\n\n"
                     NilConfigGuard.appendHit(entry)
                 } else {
                     clearHolder = nil
                 }
                 withExtendedLifetime(clearHolder) {
-                    if let imp = NilConfigGuard.originalIMPs[selName] {
+                    if let imp = NilConfigGuard.originalIMPs[targetName] {
                         let fn = unsafeBitCast(imp, to: OrigFn.self)
                         fn(selfObj, sel, finalPtr)
                     }
