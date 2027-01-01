@@ -80,7 +80,7 @@ enum SettingsDebugHooks {
 
     private static func scroll(_ list: SettingsListController, to offset: CGFloat) {
         guard offset > 0 else { return }
-        let view = list.collectionView!
+        let view = list.tableView!
         view.layoutIfNeeded()
         let maxY = max(view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom, 0)
         view.setContentOffset(CGPoint(x: 0, y: min(offset, maxY) - view.adjustedContentInset.top), animated: false)
@@ -106,7 +106,7 @@ enum SettingsDebugHooks {
 extension SettingsListController {
     func debugScroll(toRow id: String) {
         guard let indexPath = debugIndexPath(for: id) else { return }
-        collectionView.scrollToItem(at: indexPath, at: .top, animated: false)
+        tableView.scrollToRow(at: indexPath, at: .top, animated: false)
     }
 }
 

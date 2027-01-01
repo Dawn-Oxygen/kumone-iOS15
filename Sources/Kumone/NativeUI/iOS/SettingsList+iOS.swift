@@ -2,13 +2,18 @@
 import Combine
 import UIKit
 
-// `SettingsListController`: an inset-grouped `UICollectionView` list built
+// `SettingsListController`: an inset-grouped `UITableView` list built
 // from plain row descriptions, the UIKit counterpart of a SwiftUI grouped
 // `Form`. Subclasses return their sections from `makeSections()` and call
-// `setNeedsRowsUpdate()` whenever state they show changes; the controller
-// diffs the rows (by id) and reconfigures only the rows whose displayed
-// content (`SettingsRow.signature`) changed, so a slider tick or a toggle
-// never reloads the whole list.
+// `setNeedsRowsUpdate()` whenever state they show changes.
+//
+// Rows use plain `UITableViewCell` subclasses with manual Auto Layout. We
+// deliberately avoid `UICollectionViewCompositionalLayout.list`,
+// `UICollectionViewListCell`, `UIListContentConfiguration` and
+// `UIBackgroundConfiguration`: on iOS 15 those create a `_UISystemBackgroundView`
+// that receives a nil configuration during layout and asserts
+// "configuration != nil" (_UISystemBackgroundView.m:221). Plain table cells
+// never touch that code path.
 
 /// One row of a settings list.
 struct SettingsRow {
@@ -106,9 +111,8 @@ struct SettingsSection {
     var rows: [SettingsRow]
 }
 
-class SettingsListController: UIViewController, UICollectionViewDelegate {
-    private(set) var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<String, String>!
+class SettingsListController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private(set) var tableView: UITableView!
     private var sections: [SettingsSection] = []
     private var rowsByID: [String: SettingsRow] = [:]
     private var signatures: [String: String] = [:]
@@ -124,27 +128,21 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        configuration.headerMode = .supplementary
-        configuration.footerMode = .supplementary
-        configuration.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-            guard let self, let id = dataSource.itemIdentifier(for: indexPath),
-                  let delete = rowsByID[id]?.deleteAction else { return nil }
-            let action = UIContextualAction(style: .destructive, title: String(localized: "删除")) { _, _, done in
-                delete()
-                done(true)
-            }
-            return UISwipeActionsConfiguration(actions: [action])
-        }
-        let layout = UICollectionViewCompositionalLayout.list(using: configuration)
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.delegate = self
-        collectionView.keyboardDismissMode = .onDrag
-        view.addSubview(collectionView)
-        adoptContentScrollView(collectionView)
-        configureDataSource()
-        applyRows(animated: false)
+        tableView = UITableView(frame: view.bounds, style: .insetGrouped)
+        tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.keyboardDismissMode = .onDrag
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 44
+        tableView.register(SettingsPlainCell.self, forCellReuseIdentifier: "plain")
+        tableView.register(SettingsToggleCell.self, forCellReuseIdentifier: "toggle")
+        tableView.register(SettingsMenuCell.self, forCellReuseIdentifier: "menu")
+        tableView.register(SettingsCustomCell.self, forCellReuseIdentifier: "custom")
+        tableView.register(SettingsMenuButtonCell.self, forCellReuseIdentifier: "menuButton")
+        view.addSubview(tableView)
+        adoptContentScrollView(tableView)
+        applyRows()
     }
 
     /// Coalesces to one rebuild per main-queue turn.
@@ -154,234 +152,163 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             updateScheduled = false
-            applyRows(animated: view.window != nil)
+            applyRows()
         }
     }
 
     func row(withID id: String) -> SettingsRow? { rowsByID[id] }
 
     #if DEBUG
-    func debugIndexPath(for id: String) -> IndexPath? { dataSource.indexPath(for: id) }
+    func debugIndexPath(for id: String) -> IndexPath? { indexPath(forRowID: id) }
     #endif
 
-    private func applyRows(animated: Bool) {
-        guard dataSource != nil else { return }
+    private func indexPath(forRowID id: String) -> IndexPath? {
+        for (s, section) in sections.enumerated() {
+            if let r = section.rows.firstIndex(where: { $0.id == id }) {
+                return IndexPath(row: r, section: s)
+            }
+        }
+        return nil
+    }
+
+    private func row(at indexPath: IndexPath) -> SettingsRow? {
+        guard sections.indices.contains(indexPath.section) else { return nil }
+        let rows = sections[indexPath.section].rows
+        guard rows.indices.contains(indexPath.row) else { return nil }
+        return rows[indexPath.row]
+    }
+
+    private func applyRows() {
         let newSections = makeSections()
         var newRows: [String: SettingsRow] = [:]
-        var snapshot = NSDiffableDataSourceSnapshot<String, String>()
         for section in newSections {
-            snapshot.appendSections([section.id])
-            snapshot.appendItems(section.rows.map(\.id), toSection: section.id)
             for row in section.rows { newRows[row.id] = row }
         }
-        var changed: [String] = []
-        for (id, row) in newRows where signatures[id] != nil && signatures[id] != row.signature {
-            changed.append(id)
-        }
-        let old = dataSource.snapshot()
-        let existing = Set(old.itemIdentifiers)
-        let toReconfigure = changed.filter { existing.contains($0) }
+        let newSignatures = newRows.mapValues(\.signature)
+        let oldSignature = signatures
+        let oldStructure = sections.map { ($0.id, $0.rows.map(\.id)) }
+        let newStructure = newSections.map { ($0.id, $0.rows.map(\.id)) }
+        let structureChanged = oldStructure != newStructure
+
         sections = newSections
         rowsByID = newRows
-        signatures = newRows.mapValues(\.signature)
+        signatures = newSignatures
+
+        // Any structural change reloads once (rare). Otherwise refresh only
+        // the rows whose displayed content changed, so a slider tick or a
+        // toggle keeps its cell and animation.
+        if structureChanged || !view.window {
+            tableView.reloadData()
+            return
+        }
+        var changed: [IndexPath] = []
+        for (s, section) in sections.enumerated() {
+            for (r, row) in section.rows.enumerated() {
+                if let before = oldSignature[row.id], before != row.signature {
+                    changed.append(IndexPath(row: r, section: s))
+                }
+            }
+        }
         // A switch the user flipped whose setting did not follow.
-        var reconfigure = Set(toReconfigure)
-        for indexPath in collectionView.indexPathsForVisibleItems {
-            guard let cell = collectionView.cellForItem(at: indexPath) as? SettingsToggleCell,
-                  let id = dataSource.itemIdentifier(for: indexPath), existing.contains(id),
-                  case .toggle(let isOn, _)? = newRows[id]?.kind, cell.isOn != isOn else { continue }
-            reconfigure.insert(id)
+        for cell in tableView.visibleCells {
+            guard let toggle = cell as? SettingsToggleCell,
+                  let ip = tableView.indexPath(for: cell),
+                  case .toggle(let isOn, _)? = row(at: ip)?.kind,
+                  toggle.isOn != isOn else { continue }
+            if !changed.contains(ip) { changed.append(ip) }
         }
-        if !reconfigure.isEmpty { snapshot.reconfigureItems(Array(reconfigure)) }
-        // Headers/footers are supplementary views: reload the sections
-        // whose text changed (rare: a footer that appears with a message).
-        let existingSections = Set(old.sectionIdentifiers)
-        let changedSections = newSections.filter { section in
-            guard existingSections.contains(section.id), let before = sectionsBefore[section.id] else { return false }
-            return before.header != section.header || before.footer != section.footer
-        }.map(\.id)
-        if !changedSections.isEmpty { snapshot.reloadSections(changedSections) }
-        sectionsBefore = Dictionary(uniqueKeysWithValues: newSections.map { ($0.id, $0) })
-        dataSource.apply(snapshot, animatingDifferences: animated)
+        if !changed.isEmpty {
+            tableView.reloadRows(at: changed, with: .none)
+        }
     }
 
-    private var sectionsBefore: [String: SettingsSection] = [:]
+    // MARK: UITableViewDataSource
 
-    private func configureDataSource() {
-        let plain = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
-            guard let self, let row = rowsByID[id] else { return }
-            Self.configurePlain(cell, row)
-        }
-        let toggle = UICollectionView.CellRegistration<SettingsToggleCell, String> { [weak self] cell, _, id in
-            guard let self, let row = rowsByID[id] else { return }
-            cell.configure(row)
-            cell.onToggled = { [weak self] in self?.setNeedsRowsUpdate() }
-        }
-        let menu = UICollectionView.CellRegistration<SettingsMenuCell, String> { [weak self] cell, _, id in
-            guard let self, let row = rowsByID[id] else { return }
-            cell.configure(row)
-        }
-        let custom = UICollectionView.CellRegistration<SettingsCustomCell, String> { [weak self] cell, _, id in
-            guard let self, let row = rowsByID[id] else { return }
-            cell.configure(row)
-        }
-        let menuButton = UICollectionView.CellRegistration<SettingsMenuButtonCell, String> { [weak self] cell, _, id in
-            guard let self, let row = rowsByID[id] else { return }
-            cell.configure(row)
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { [weak self] collectionView, indexPath, id in
-            let row = self?.rowsByID[id]
-            if row?.menu != nil {
-                return collectionView.dequeueConfiguredReusableCell(using: menuButton, for: indexPath, item: id)
-            }
-            switch row?.kind {
-            case .toggle: return collectionView.dequeueConfiguredReusableCell(using: toggle, for: indexPath, item: id)
-            case .menu: return collectionView.dequeueConfiguredReusableCell(using: menu, for: indexPath, item: id)
-            case .custom: return collectionView.dequeueConfiguredReusableCell(using: custom, for: indexPath, item: id)
-            default: return collectionView.dequeueConfiguredReusableCell(using: plain, for: indexPath, item: id)
+    func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard sections.indices.contains(section) else { return 0 }
+        return sections[section].rows.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard let row = row(at: indexPath) else { return UITableViewCell(style: .default, reuseIdentifier: nil) }
+        let cell: UITableViewCell
+        if row.menu != nil {
+            let c = tableView.dequeueReusableCell(withIdentifier: "menuButton", for: indexPath) as! SettingsMenuButtonCell
+            c.configure(row)
+            cell = c
+        } else {
+            switch row.kind {
+            case .toggle:
+                let c = tableView.dequeueReusableCell(withIdentifier: "toggle", for: indexPath) as! SettingsToggleCell
+                c.configure(row)
+                c.onToggled = { [weak self] in self?.setNeedsRowsUpdate() }
+                cell = c
+            case .menu:
+                let c = tableView.dequeueReusableCell(withIdentifier: "menu", for: indexPath) as! SettingsMenuCell
+                c.configure(row)
+                cell = c
+            case .custom:
+                let c = tableView.dequeueReusableCell(withIdentifier: "custom", for: indexPath) as! SettingsCustomCell
+                c.configure(row)
+                cell = c
+            default:
+                let c = tableView.dequeueReusableCell(withIdentifier: "plain", for: indexPath) as! SettingsPlainCell
+                c.configure(row)
+                cell = c
             }
         }
-
-        // Use plain UICollectionViewCell (not UICollectionViewListCell) for supplementary
-        // views: iOS 15 crashes in _UISystemBackgroundView when a list cell is a header/footer.
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
-            elementKind: UICollectionView.elementKindSectionHeader
-        ) { [weak self] cell, _, indexPath in
-            var content = UIListContentConfiguration.groupedHeader()
-            content.text = self?.section(at: indexPath.section)?.header
-            // iOS 15: UICollectionViewCell with a contentConfiguration creates a
-            // _UISystemBackgroundView; its default backgroundConfiguration is nil
-            // and asserts "configuration != nil" during layout unless set explicitly.
-            cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = content
-        }
-        let footer = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
-            elementKind: UICollectionView.elementKindSectionFooter
-        ) { [weak self] cell, _, indexPath in
-            var content = UIListContentConfiguration.groupedFooter()
-            content.text = self?.section(at: indexPath.section)?.footer
-            cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = content
-        }
-        dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
-            collectionView.dequeueConfiguredReusableSupplementary(
-                using: kind == UICollectionView.elementKindSectionHeader ? header : footer, for: indexPath)
-        }
-
-        dataSource.reorderingHandlers.canReorderItem = { [weak self] id in self?.rowsByID[id]?.reorderable ?? false }
-        dataSource.reorderingHandlers.didReorder = { [weak self] transaction in
-            guard let self else { return }
-            for sectionTransaction in transaction.sectionTransactions {
-                let before = sectionTransaction.initialSnapshot.items
-                let after = sectionTransaction.finalSnapshot.items
-                guard before != after else { continue }
-                var removed: Int?
-                var inserted: Int?
-                for change in sectionTransaction.difference {
-                    switch change {
-                    case .remove(let offset, _, _): removed = offset
-                    case .insert(let offset, _, _): inserted = offset
-                    }
-                }
-                if let from = removed, let to = inserted {
-                    didReorder(section: sectionTransaction.sectionIdentifier, from: from, to: to)
-                }
-            }
-        }
+        cell.selectionStyle = row.isSelectable ? .default : .none
+        return cell
     }
 
-    private func section(at index: Int) -> SettingsSection? {
-        let ids = dataSource.snapshot().sectionIdentifiers
-        guard ids.indices.contains(index) else { return nil }
-        return sections.first { $0.id == ids[index] }
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard sections.indices.contains(section) else { return nil }
+        return sections[section].header
     }
 
-    static func configurePlain(_ cell: UICollectionViewListCell, _ row: SettingsRow) {
-        var content = UIListContentConfiguration.valueCell()
-        content.text = row.title
-        content.secondaryText = nil
-        content.textProperties.color = row.titleColor ?? .label
-        content.secondaryTextProperties.color = .secondaryLabel
-        if let image = row.image {
-            content.image = UIImage(systemName: image)
-            content.imageProperties.tintColor = row.imageTint ?? NativeTheme.accent
+    func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        guard sections.indices.contains(section) else { return nil }
+        return sections[section].footer
+    }
+
+    func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {
+        row(at: indexPath)?.reorderable ?? false
+    }
+
+    func tableView(_ tableView: UITableView,
+                   targetIndexPathForMoveFromRowAt sourceIndexPath: IndexPath,
+                   toProposedIndexPath proposedDestinationIndexPath: IndexPath) -> IndexPath {
+        guard sections.indices.contains(sourceIndexPath.section) else { return sourceIndexPath }
+        let rows = sections[sourceIndexPath.section].rows
+        let reorderable = rows.indices.filter { rows[$0].reorderable }
+        guard let first = reorderable.first, let last = reorderable.last else { return sourceIndexPath }
+        guard proposedDestinationIndexPath.section == sourceIndexPath.section else {
+            return IndexPath(row: proposedDestinationIndexPath.section < sourceIndexPath.section ? first : last,
+                             section: sourceIndexPath.section)
         }
-        var accessories: [UICellAccessory] = []
-        switch row.kind {
-        case .navigation(let value, _):
-            content.secondaryText = value
-            accessories = [.disclosureIndicator()]
-            if let subtitle = row.subtitle {
-                content = Self.subtitleContent(row, base: content)
-                content.secondaryText = subtitle
-                content.secondaryTextProperties.color = row.subtitleColor
-                if let value { accessories.insert(.label(text: value), at: 0) }
-            }
-        case .button(let destructive, let busy, _):
-            content = UIListContentConfiguration.cell()
-            content.text = row.title
-            content.textProperties.color = row.isEnabled
-                ? (row.titleColor ?? (destructive ? .systemRed : NativeTheme.accent)) : .tertiaryLabel
-            if let image = row.image {
-                content.image = UIImage(systemName: image)
-                content.imageProperties.tintColor = row.isEnabled ? (destructive ? .systemRed : NativeTheme.accent) : .tertiaryLabel
-            }
-            if busy {
-                let spinner = UIActivityIndicatorView(style: .medium)
-                spinner.startAnimating()
-                accessories = [.customView(configuration: .init(customView: spinner, placement: .trailing()))]
-            }
-        case .value(let value):
-            content.secondaryText = value
-            content.secondaryTextProperties.font = .monospacedDigitSystemFont(
-                ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular)
-        case .caption(let color):
-            content = UIListContentConfiguration.cell()
-            content.text = row.title
-            content.textProperties.font = .preferredFont(forTextStyle: .caption1)
-            content.textProperties.color = color
-            content.directionalLayoutMargins.top = 8
-            content.directionalLayoutMargins.bottom = 8
-        default:
-            if row.subtitle != nil { content = subtitleContent(row, base: content) }
-        }
-        cell.contentConfiguration = content
-        cell.backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
-        cell.accessories = accessories
-        cell.accessibilityIdentifier = row.accessibilityIdentifier
-        cell.accessibilityValue = row.accessibilityValue
-        cell.accessibilityTraits = row.isSelectable ? .button : .staticText
-        if !row.isEnabled, case .navigation = row.kind { cell.contentView.alpha = 0.5 } else { cell.contentView.alpha = 1 }
+        return IndexPath(row: min(max(proposedDestinationIndexPath.row, first), last),
+                         section: sourceIndexPath.section)
     }
 
-    /// Title over a caption-sized subtitle (`VStack { Text; Text.caption }`).
-    static func subtitleContent(_ row: SettingsRow, base: UIListContentConfiguration) -> UIListContentConfiguration {
-        var content = UIListContentConfiguration.subtitleCell()
-        content.text = row.title
-        content.textProperties.color = row.titleColor ?? .label
-        content.textProperties.font = .preferredFont(forTextStyle: .body)
-        content.secondaryText = row.subtitle
-        content.secondaryTextProperties.font = .preferredFont(forTextStyle: .caption1)
-        content.secondaryTextProperties.color = row.subtitleColor
-        content.textToSecondaryTextVerticalPadding = 4
-        content.image = base.image
-        content.imageProperties = base.imageProperties
-        return content
+    func tableView(_ tableView: UITableView, moveRowAt sourceIndexPath: IndexPath,
+                   to destinationIndexPath: IndexPath) {
+        guard sourceIndexPath.section == destinationIndexPath.section,
+              sections.indices.contains(sourceIndexPath.section) else { return }
+        didReorder(section: sections[sourceIndexPath.section].id,
+                   from: sourceIndexPath.row, to: destinationIndexPath.row)
     }
 
-    // MARK: UICollectionViewDelegate
+    // MARK: UITableViewDelegate
 
-    func collectionView(_ collectionView: UICollectionView, shouldHighlightItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).flatMap { rowsByID[$0] }?.isSelectable ?? false
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        row(at: indexPath)?.isSelectable ?? false
     }
 
-    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).flatMap { rowsByID[$0] }?.isSelectable ?? false
-    }
-
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
-        guard let id = dataSource.itemIdentifier(for: indexPath), let row = rowsByID[id] else { return }
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard let row = row(at: indexPath) else { return }
         if let tap = row.tapAction { tap(); return }
         guard row.isEnabled else { return }
         switch row.kind {
@@ -391,30 +318,153 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         }
     }
 
-    /// Keeps a dragged row among the reorderable rows of its own section.
-    func collectionView(_ collectionView: UICollectionView,
-                        targetIndexPathForMoveOfItemFromOriginalIndexPath originalIndexPath: IndexPath,
-                        atCurrentIndexPath currentIndexPath: IndexPath,
-                        toProposedIndexPath proposedIndexPath: IndexPath) -> IndexPath {
-        let snapshot = dataSource.snapshot()
-        let sectionIDs = snapshot.sectionIdentifiers
-        guard sectionIDs.indices.contains(originalIndexPath.section) else { return originalIndexPath }
-        let items = snapshot.itemIdentifiers(inSection: sectionIDs[originalIndexPath.section])
-        let reorderable = items.indices.filter { rowsByID[items[$0]]?.reorderable == true }
-        guard let first = reorderable.first, let last = reorderable.last else { return originalIndexPath }
-        guard proposedIndexPath.section == originalIndexPath.section else {
-            return IndexPath(item: proposedIndexPath.section < originalIndexPath.section ? first : last,
-                             section: originalIndexPath.section)
+    func tableView(_ tableView: UITableView,
+                   trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard let delete = row(at: indexPath)?.deleteAction else { return nil }
+        let action = UIContextualAction(style: .destructive, title: String(localized: "删除")) { _, _, done in
+            delete()
+            done(true)
         }
-        return IndexPath(item: min(max(proposedIndexPath.item, first), last), section: originalIndexPath.section)
+        return UISwipeActionsConfiguration(actions: [action])
     }
 }
 
-// MARK: - Cells
+// MARK: - Cells (manual Auto Layout, no contentConfiguration / backgroundConfiguration)
+
+/// Shared manual row layout: optional icon, title, optional subtitle, optional trailing value.
+class SettingsPlainCell: UITableViewCell {
+    let iconView = UIImageView()
+    let titleLabel = UILabel()
+    let subtitleLabel = UILabel()
+    let valueLabel = UILabel()
+    private var iconWidth: NSLayoutConstraint!
+    private var spinner: UIActivityIndicatorView?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        titleLabel.numberOfLines = 0
+        titleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.numberOfLines = 0
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        valueLabel.numberOfLines = 1
+        valueLabel.textAlignment = .right
+        valueLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        valueLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        valueLabel.adjustsFontForContentSizeCategory = true
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 2
+        let row = UIStackView(arrangedSubviews: [iconView, textStack, valueLabel])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
+        iconWidth = iconView.widthAnchor.constraint(equalToConstant: 24)
+        NSLayoutConstraint.activate([
+            iconWidth,
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 2),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -2),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(_ row: SettingsRow) {
+        switch row.kind {
+        case .button(let destructive, _, _):
+            titleLabel.textColor = row.isEnabled
+                ? (row.titleColor ?? (destructive ? .systemRed : NativeTheme.accent)) : .tertiaryLabel
+        case .caption(let color):
+            titleLabel.textColor = color
+        default:
+            titleLabel.textColor = row.titleColor ?? .label
+        }
+        titleLabel.text = row.title
+        titleLabel.font = .preferredFont(forTextStyle: row.kind.isCaption ? .caption1 : .body)
+
+        if let symbol = row.image {
+            iconView.image = UIImage(systemName: symbol)
+            let tint = row.imageTint ?? NativeTheme.accent
+            iconView.tintColor = row.isEnabled ? tint : .tertiaryLabel
+            iconView.isHidden = false
+            iconWidth.isActive = true
+        } else {
+            iconView.image = nil
+            iconView.isHidden = true
+            iconWidth.isActive = false
+        }
+
+        if let subtitle = row.subtitle, !subtitle.isEmpty {
+            subtitleLabel.text = subtitle
+            subtitleLabel.font = .preferredFont(forTextStyle: .caption1)
+            subtitleLabel.textColor = row.subtitleColor
+            subtitleLabel.isHidden = false
+        } else {
+            subtitleLabel.text = nil
+            subtitleLabel.isHidden = true
+        }
+
+        valueLabel.text = nil
+        valueLabel.font = .preferredFont(forTextStyle: .body)
+        valueLabel.textColor = .secondaryLabel
+        accessoryType = .none
+        setAccessoryView(nil)
+        spinner?.stopAnimating()
+        spinner = nil
+        contentView.alpha = (!row.isEnabled && row.kind.isNavigation) ? 0.5 : 1
+
+        switch row.kind {
+        case .navigation(let value, _):
+            valueLabel.text = value
+            accessoryType = .disclosureIndicator
+        case .button(_, let busy, _):
+            if busy {
+                let indicator = UIActivityIndicatorView(style: .medium)
+                indicator.startAnimating()
+                spinner = indicator
+                setAccessoryView(indicator)
+            }
+        case .value(let value):
+            valueLabel.text = value
+            valueLabel.font = .monospacedDigitSystemFont(
+                ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular)
+        default:
+            break
+        }
+
+        backgroundColor = row.plainBackground ? .clear : .secondarySystemGroupedBackground
+        accessibilityIdentifier = row.accessibilityIdentifier
+        accessibilityValue = row.accessibilityValue
+        accessibilityTraits = row.isSelectable ? .button : .staticText
+    }
+
+    func setAccessoryView(_ view: UIView?) { accessoryView = view }
+}
+
+private extension SettingsRow.Kind {
+    var isCaption: Bool {
+        if case .caption = self { return true }
+        return false
+    }
+    var isNavigation: Bool {
+        if case .navigation = self { return true }
+        return false
+    }
+}
 
 /// A row with a persistent `UISwitch`, so toggling animates instead of the
 /// switch being replaced on reconfigure.
-final class SettingsToggleCell: UICollectionViewListCell {
+final class SettingsToggleCell: SettingsPlainCell {
     private let toggle = UISwitch()
     private var action: ((Bool) -> Void)?
     /// Lets the list re-check the switch against the model after a flip
@@ -422,8 +472,8 @@ final class SettingsToggleCell: UICollectionViewListCell {
     var onToggled: (() -> Void)?
     var isOn: Bool { toggle.isOn }
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         toggle.onTintColor = NativeTheme.accent
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -435,46 +485,34 @@ final class SettingsToggleCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ row: SettingsRow) {
-        guard case .toggle(let isOn, let action) = row.kind else { return }
-        self.action = action
-        var content = row.subtitle == nil ? UIListContentConfiguration.cell()
-            : SettingsListController.subtitleContent(row, base: .cell())
-        content.text = row.title
-        content.textProperties.color = row.isEnabled ? (row.titleColor ?? .label) : .secondaryLabel
-        if let image = row.image {
-            content.image = UIImage(systemName: image)
-            content.imageProperties.tintColor = row.imageTint ?? NativeTheme.accent
-        }
-        contentConfiguration = content
-        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
+    override func configure(_ row: SettingsRow) {
+        guard case .toggle(let isOn, let toggleAction) = row.kind else { return }
+        action = toggleAction
+        super.configure(row)
         if toggle.isOn != isOn { toggle.setOn(isOn, animated: window != nil) }
         toggle.isEnabled = row.isEnabled
         toggle.accessibilityLabel = row.title
         toggle.accessibilityHint = row.subtitle
-        var accessories: [UICellAccessory] = [
-            .customView(configuration: .init(customView: toggle, placement: .trailing(), reservedLayoutWidth: .actual)),
-        ]
-        if let tap = row.tapAction {
-            if #available(iOS 15.4, *) {
-                accessories.insert(.detail(displayed: .always, actionHandler: tap), at: 0)
-            }
-            // Pre-15.4 has no tappable detail accessory; the row itself stays
-            // tappable, only the chevron indicator is missing.
+        if let tap = row.tapAction, #available(iOS 15.4, *) {
+            let info = UIButton(type: .detailDisclosure)
+            info.addAction(UIAction { _ in tap() }, for: .touchUpInside)
+            let stack = UIStackView(arrangedSubviews: [info, toggle])
+            stack.axis = .horizontal
+            stack.spacing = 6
+            setAccessoryView(stack)
+        } else {
+            setAccessoryView(toggle)
         }
-        if row.reorderable { accessories.append(.reorder(displayed: .always)) }
-        self.accessories = accessories
-        accessibilityIdentifier = row.accessibilityIdentifier
     }
 }
 
 /// A row whose trailing button opens a menu of options (a SwiftUI `Picker`
 /// in a Form: the selected value with up/down chevrons).
-final class SettingsMenuCell: UICollectionViewListCell {
+final class SettingsMenuCell: SettingsPlainCell {
     private let button = UIButton(type: .system)
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         button.showsMenuAsPrimaryAction = true
         button.contentHorizontalAlignment = .trailing
         button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
@@ -483,14 +521,9 @@ final class SettingsMenuCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ row: SettingsRow) {
+    override func configure(_ row: SettingsRow) {
         guard case .menu(let value, let options) = row.kind else { return }
-        var content = UIListContentConfiguration.cell()
-        content.text = row.title
-        content.textProperties.color = row.isEnabled ? .label : .secondaryLabel
-        contentConfiguration = content
-        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
-
+        super.configure(row)
         var configuration = UIButton.Configuration.plain()
         configuration.title = value
         configuration.image = UIImage(systemName: "chevron.up.chevron.down",
@@ -507,53 +540,47 @@ final class SettingsMenuCell: UICollectionViewListCell {
         })
         button.accessibilityLabel = row.title
         button.accessibilityValue = value
-        // Its own width, up to most of the row (a long value truncates).
         let fitting = button.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44))
         let limit = max(120, (bounds.width > 0 ? bounds.width : 320) * 0.6)
         button.frame.size = CGSize(width: min(fitting.width, limit), height: max(fitting.height, 32))
-        accessories = [.customView(configuration: .init(customView: button, placement: .trailing(),
-                                                        reservedLayoutWidth: .actual,
-                                                        maintainsFixedSize: true))]
-        accessibilityIdentifier = row.accessibilityIdentifier
+        setAccessoryView(button)
     }
 }
 
 /// A `.button` row that opens `row.menu`: the plain button-row look, with a
 /// clear full-row button on top that presents the menu from the row.
-final class SettingsMenuButtonCell: UICollectionViewListCell {
+final class SettingsMenuButtonCell: SettingsPlainCell {
     private let button = UIButton(type: .custom)
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         button.showsMenuAsPrimaryAction = true
         button.configurationUpdateHandler = { [weak self] button in
             self?.isHighlighted = button.isHighlighted || button.isSelected
         }
-        // On the cell itself: setting a content configuration swaps out
-        // `contentView`, which would take the button with it.
-        addPinnedSubview(button)
+        contentView.addPinnedSubview(button)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(_ row: SettingsRow) {
-        SettingsListController.configurePlain(self, row)
+    override func configure(_ row: SettingsRow) {
+        super.configure(row)
         button.menu = row.menu
         button.isEnabled = row.isEnabled
         button.accessibilityLabel = row.title
         button.accessibilityIdentifier = row.accessibilityIdentifier
         accessibilityIdentifier = nil
-        bringSubviewToFront(button)
+        contentView.bringSubviewToFront(button)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        bringSubviewToFront(button)
+        contentView.bringSubviewToFront(button)
     }
 
-    // The button, not the cell (a list cell is an element of its own), is
-    // what VoiceOver and UI tests reach, so activating it opens the menu.
+    // The button, not the cell, is what VoiceOver and UI tests reach, so
+    // activating it opens the menu.
     override var isAccessibilityElement: Bool {
         get { false }
         set {}
@@ -566,9 +593,17 @@ final class SettingsMenuButtonCell: UICollectionViewListCell {
 }
 
 /// Hosts a row's custom view, built once per reuse key.
-final class SettingsCustomCell: UICollectionViewListCell {
+final class SettingsCustomCell: UITableViewCell {
     private var hosted: UIView?
     private var reuseKey: String?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     func configure(_ row: SettingsRow) {
         guard case .custom(let key, let make, let update) = row.kind else { return }
@@ -580,8 +615,7 @@ final class SettingsCustomCell: UICollectionViewListCell {
             reuseKey = key
         }
         if let hosted { update(hosted) }
-        accessories = []
-        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
+        backgroundColor = row.plainBackground ? .clear : .secondarySystemGroupedBackground
         accessibilityIdentifier = row.accessibilityIdentifier
     }
 }

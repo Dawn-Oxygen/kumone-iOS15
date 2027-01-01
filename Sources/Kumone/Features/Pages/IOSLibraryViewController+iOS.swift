@@ -3,8 +3,10 @@ import Combine
 import UIKit
 
 /// The iPhone 我的 tab: account header, downloads, the signed-in library
-/// shortcuts and the user's playlists, as an inset-grouped collection list.
-final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate {
+/// shortcuts and the user's playlists, as an inset-grouped `UITableView`.
+/// Plain table cells with manual Auto Layout avoid the iOS 15
+/// `_UISystemBackgroundView` "configuration != nil" list-cell crash.
+final class IOSLibraryViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private enum Section: Hashable {
         case account, downloads, music, created, subscribed
     }
@@ -20,10 +22,17 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         case playlist(id: Int, section: Section)
     }
 
+    private struct ListSection {
+        let kind: Section
+        var header: String?
+        var showsAdd: Bool
+        var rows: [Item]
+    }
+
     private let account = AccountStore.shared
     private let sync = SyncService.shared
-    private var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var tableView: UITableView!
+    private var displaySections: [ListSection] = []
     private var playlists: [Int: PlaylistSummary] = [:]
     private var bag = CancellableBag()
 
@@ -36,44 +45,42 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
         settings.accessibilityLabel = String(localized: "设置")
         navigationItem.rightBarButtonItem = settings
 
-        var configuration = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        configuration.headerMode = .supplementary
-        let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
-            var config = configuration
-            let section = self?.dataSource?.sectionIdentifier(for: index)
-            config.headerMode = (section == .music || section == .created || section == .subscribed)
-                ? .supplementary : .none
-            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        }
-        collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.delegate = self
-        collectionView.backgroundColor = .systemGroupedBackground
+        tableView = UITableView(frame: view.bounds, style: .insetGrouped)
+        tableView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 44
+        tableView.backgroundColor = .systemGroupedBackground
         // The last row keeps the breathing margin above the player chrome.
-        collectionView.contentInset.bottom = Theme.Layout.scrollBreathingMargin
-        view.addSubview(collectionView)
-        adoptContentScrollView(collectionView)
+        tableView.contentInset.bottom = Theme.Layout.scrollBreathingMargin
+        tableView.register(LibraryNavigationCell.self, forCellReuseIdentifier: "navigation")
+        tableView.register(LibraryPlaylistCell.self, forCellReuseIdentifier: "playlist")
+        tableView.register(LibraryProfileCell.self, forCellReuseIdentifier: "profile")
+        tableView.register(LibraryLoginCell.self, forCellReuseIdentifier: "login")
+        tableView.register(LibrarySyncedLoginsCell.self, forCellReuseIdentifier: "syncedLogins")
+        tableView.register(LibrarySectionHeaderView.self, forHeaderFooterViewReuseIdentifier: "header")
+        view.addSubview(tableView)
+        adoptContentScrollView(tableView)
 
-        configureDataSource()
-        applySnapshot(animated: false)
-
-        coalescedChanges(of: account, sync) { [weak self] in self?.applySnapshot(animated: true) }
+        rebuild()
+        coalescedChanges(of: account, sync) { [weak self] in self?.rebuild() }
             .store(in: &bag)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if let selected = collectionView.indexPathsForSelectedItems?.first {
+        if let selected = tableView.indexPathForSelectedRow {
             if let coordinator = transitionCoordinator {
                 coordinator.animate { _ in
-                    self.collectionView.deselectItem(at: selected, animated: true)
+                    self.tableView.deselectRow(at: selected, animated: true)
                 } completion: { context in
                     if context.isCancelled {
-                        self.collectionView.selectItem(at: selected, animated: false, scrollPosition: [])
+                        self.tableView.selectRow(at: selected, animated: false, scrollPosition: .none)
                     }
                 }
             } else {
-                collectionView.deselectItem(at: selected, animated: animated)
+                tableView.deselectRow(at: selected, animated: animated)
             }
         }
     }
@@ -85,140 +92,110 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             && account.authenticatedAccountID == nil && !sync.logins.isEmpty
     }
 
-    private func applySnapshot(animated: Bool) {
-        var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-        snapshot.appendSections([.account])
-        if showsSyncedLogins { snapshot.appendItems([.syncedLogins], toSection: .account) }
-        snapshot.appendItems([account.profile == nil ? .login : .profile], toSection: .account)
+    private func rebuild() {
+        var sections: [ListSection] = []
 
-        snapshot.appendSections([.downloads])
-        snapshot.appendItems([.downloaded, .podcasts], toSection: .downloads)
+        var accountRows: [Item] = []
+        if showsSyncedLogins { accountRows.append(.syncedLogins) }
+        accountRows.append(account.profile == nil ? .login : .profile)
+        sections.append(ListSection(kind: .account, rows: accountRows))
+
+        sections.append(ListSection(kind: .downloads, rows: [.downloaded, .podcasts]))
 
         var lookup: [Int: PlaylistSummary] = [:]
         if account.hasAuthCookie {
-            snapshot.appendSections([.music])
             var music: [Item] = []
             if let liked = account.likedSongsPlaylist { music.append(.liked(liked.id)) }
             music += [.daily, .recents, .collections, .cloud]
-            snapshot.appendItems(music, toSection: .music)
+            sections.append(ListSection(kind: .music, header: String(localized: "我的音乐"), rows: music))
 
             let created = account.createdPlaylists
             if !created.isEmpty {
-                snapshot.appendSections([.created])
-                snapshot.appendItems(created.map { .playlist(id: $0.id, section: .created) }, toSection: .created)
+                sections.append(ListSection(kind: .created, header: String(localized: "创建的歌单"),
+                                            showsAdd: true, rows: created.map { .playlist(id: $0.id, section: .created) }))
             }
             let subscribed = account.subscribedPlaylists
             if !subscribed.isEmpty {
-                snapshot.appendSections([.subscribed])
-                snapshot.appendItems(subscribed.map { .playlist(id: $0.id, section: .subscribed) }, toSection: .subscribed)
+                sections.append(ListSection(kind: .subscribed, header: String(localized: "收藏的歌单"),
+                                            rows: subscribed.map { .playlist(id: $0.id, section: .subscribed) }))
             }
             for playlist in created + subscribed { lookup[playlist.id] = playlist }
         }
-
-        // Rows whose identity stayed but whose content may have changed.
-        let previous = dataSource.snapshot()
-        let changedPlaylists = lookup.filter { playlists[$0.key] != nil && playlists[$0.key] != $0.value }.keys
         playlists = lookup
-        let reconfigure = snapshot.itemIdentifiers.filter { item in
-            guard previous.indexOfItem(item) != nil else { return false }
-            switch item {
-            case .profile, .syncedLogins: return true
-            case .playlist(let id, _): return changedPlaylists.contains(id)
-            default: return false
-            }
-        }
-        snapshot.reconfigureItems(reconfigure)
-        dataSource.apply(snapshot, animatingDifferences: animated && view.window != nil)
+        displaySections = sections
+        tableView.reloadData()
     }
 
-    private func configureDataSource() {
-        let navigationRow = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { cell, _, item in
-            var content = cell.defaultContentConfiguration()
-            let (title, symbol) = Self.navigationRow(for: item)
-            content.text = title
-            content.image = UIImage(systemName: symbol)
-            content.imageProperties.tintColor = NativeTheme.accent
-            content.textProperties.font = .preferredFont(forTextStyle: .body)
-            if case .liked = item { content.textProperties.color = NativeTheme.accent }
-            cell.contentConfiguration = content
-            cell.backgroundConfiguration = .listGroupedCell()
-            cell.accessories = [.disclosureIndicator()]
-        }
-        let playlistRow = UICollectionView.CellRegistration<PlaylistRowCell, Item> { [weak self] cell, _, item in
-            guard case .playlist(let id, _) = item, let playlist = self?.playlists[id] else { return }
-            cell.show(playlist)
-            cell.accessories = [.disclosureIndicator()]
-        }
-        let profileRow = UICollectionView.CellRegistration<ProfileRowCell, Item> { [weak self] cell, _, _ in
-            cell.show(self?.account.profile)
-        }
-        let loginRow = UICollectionView.CellRegistration<LoginRowCell, Item> { _, _, _ in }
-        let syncedLoginsRow = UICollectionView.CellRegistration<SyncedLoginsCell, Item> { _, _, _ in }
+    // MARK: UITableViewDataSource
 
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { collectionView, indexPath, item in
-            switch item {
-            case .syncedLogins:
-                return collectionView.dequeueConfiguredReusableCell(using: syncedLoginsRow, for: indexPath, item: item)
-            case .profile:
-                return collectionView.dequeueConfiguredReusableCell(using: profileRow, for: indexPath, item: item)
-            case .login:
-                return collectionView.dequeueConfiguredReusableCell(using: loginRow, for: indexPath, item: item)
-            case .playlist:
-                return collectionView.dequeueConfiguredReusableCell(using: playlistRow, for: indexPath, item: item)
-            default:
-                return collectionView.dequeueConfiguredReusableCell(using: navigationRow, for: indexPath, item: item)
-            }
-        }
+    func numberOfSections(in tableView: UITableView) -> Int { displaySections.count }
 
-        let header = UICollectionView.SupplementaryRegistration<LibrarySectionHeaderCell>(
-            elementKind: UICollectionView.elementKindSectionHeader
-        ) { [weak self] cell, _, indexPath in
-            guard let self, let section = dataSource.sectionIdentifier(for: indexPath.section) else { return }
-            var content = UIListContentConfiguration.groupedHeader()
-            switch section {
-            case .music: content.text = String(localized: "我的音乐")
-            case .created: content.text = String(localized: "创建的歌单")
-            case .subscribed: content.text = String(localized: "收藏的歌单")
-            default: content.text = nil
-            }
-            cell.trailingButton.isHidden = section != .created
-            cell.onAdd = { [weak self] in self?.promptNewPlaylist() }
-            if section == .created {
-                content.directionalLayoutMargins.trailing = 48
-            }
-            cell.backgroundConfiguration = .clear()
-            cell.contentConfiguration = content
-        }
-        dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
-            collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
-        }
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard displaySections.indices.contains(section) else { return 0 }
+        return displaySections[section].rows.count
     }
 
-    private static func navigationRow(for item: Item) -> (String, String) {
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard displaySections.indices.contains(indexPath.section) else {
+            return UITableViewCell(style: .default, reuseIdentifier: nil)
+        }
+        let item = displaySections[indexPath.section].rows[indexPath.row]
         switch item {
-        case .downloaded: return (String(localized: "已下载"), "arrow.down.circle.fill")
-        case .liked: return (String(localized: "我喜欢的音乐"), "heart.fill")
-        case .daily: return (String(localized: "每日推荐"), "calendar")
-        case .recents: return (String(localized: "最近播放"), "clock.fill")
-        case .collections: return (String(localized: "我的收藏"), "star.fill")
-        case .podcasts: return (String(localized: "播客"), "mic.fill")
-        case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
-        default: return ("", "circle")
+        case .syncedLogins:
+            return tableView.dequeueReusableCell(withIdentifier: "syncedLogins", for: indexPath)
+        case .profile:
+            let cell = tableView.dequeueReusableCell(withIdentifier: "profile", for: indexPath) as! LibraryProfileCell
+            cell.show(account.profile)
+            return cell
+        case .login:
+            return tableView.dequeueReusableCell(withIdentifier: "login", for: indexPath)
+        case .playlist(let id, _):
+            let cell = tableView.dequeueReusableCell(withIdentifier: "playlist", for: indexPath) as! LibraryPlaylistCell
+            if let playlist = playlists[id] { cell.show(playlist) }
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        default:
+            let cell = tableView.dequeueReusableCell(withIdentifier: "navigation", for: indexPath) as! LibraryNavigationCell
+            let (title, symbol) = Self.navigationRow(for: item)
+            let isLiked: Bool
+            if case .liked = item { isLiked = true } else { isLiked = false }
+            cell.show(title: title, symbol: symbol, accent: isLiked)
+            cell.accessoryType = .disclosureIndicator
+            return cell
         }
     }
 
-    // MARK: Actions
-
-    func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
-        dataSource.itemIdentifier(for: indexPath).map { $0 != .profile && $0 != .syncedLogins } ?? false
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard displaySections.indices.contains(section) else { return nil }
+        let info = displaySections[section]
+        guard info.header != nil else { return nil }
+        let view = tableView.dequeueReusableHeaderFooterView(withIdentifier: "header") as! LibrarySectionHeaderView
+        view.titleLabel.text = info.header
+        view.trailingButton.isHidden = !info.showsAdd
+        view.onAdd = { [weak self] in self?.promptNewPlaylist() }
+        return view
     }
 
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        guard displaySections.indices.contains(section), displaySections[section].header != nil else { return 0 }
+        return 36
+    }
+
+    // MARK: UITableViewDelegate
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        guard displaySections.indices.contains(indexPath.section) else { return false }
+        let item = displaySections[indexPath.section].rows[indexPath.row]
+        return item != .profile && item != .syncedLogins
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard displaySections.indices.contains(indexPath.section) else { return }
+        let item = displaySections[indexPath.section].rows[indexPath.row]
         let destination: Destination?
         switch item {
         case .login:
-            collectionView.deselectItem(at: indexPath, animated: true)
+            tableView.deselectRow(at: indexPath, animated: true)
             AppRouter.shared.openLogin()
             return
         case .downloaded: destination = .downloaded
@@ -238,6 +215,21 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             AppRouter.shared.open(destination)
         }
     }
+
+    private static func navigationRow(for item: Item) -> (String, String) {
+        switch item {
+        case .downloaded: return (String(localized: "已下载"), "arrow.down.circle.fill")
+        case .liked: return (String(localized: "我喜欢的音乐"), "heart.fill")
+        case .daily: return (String(localized: "每日推荐"), "calendar")
+        case .recents: return (String(localized: "最近播放"), "clock.fill")
+        case .collections: return (String(localized: "我的收藏"), "star.fill")
+        case .podcasts: return (String(localized: "播客"), "mic.fill")
+        case .cloud: return (String(localized: "音乐云盘"), "icloud.fill")
+        default: return ("", "circle")
+        }
+    }
+
+    // MARK: Actions
 
     @objc private func openSettings() {
         AppRouter.shared.presentSettings()
@@ -264,16 +256,55 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
     }
 }
 
-// MARK: - Cells
+// MARK: - Cells (manual Auto Layout)
+
+private final class LibraryNavigationCell: UITableViewCell {
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        titleLabel.font = .preferredFont(forTextStyle: .body)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        let row = UIStackView(arrangedSubviews: [iconView, titleLabel])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -6),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(title: String, symbol: String, accent: Bool) {
+        titleLabel.text = title
+        titleLabel.textColor = accent ? NativeTheme.accent : .label
+        iconView.image = UIImage(systemName: symbol)
+        iconView.tintColor = NativeTheme.accent
+    }
+}
 
 /// Playlist row: 32pt rounded cover, 14pt name, track count caption.
-private final class PlaylistRowCell: UICollectionViewListCell {
+private final class LibraryPlaylistCell: UITableViewCell {
     private let cover = ArtworkImageView()
     private let nameLabel = UILabel()
     private let countLabel = UILabel()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         cover.shape = .rounded(6)
         cover.placeholderSymbolPointSize = 12
         cover.animatesReveal = false
@@ -292,16 +323,15 @@ private final class PlaylistRowCell: UICollectionViewListCell {
         row.spacing = 10
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
         NSLayoutConstraint.activate([
             cover.widthAnchor.constraint(equalToConstant: 32),
             cover.heightAnchor.constraint(equalToConstant: 32),
-            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -6),
         ])
-        separatorLayoutGuide.leadingAnchor.constraint(equalTo: labels.leadingAnchor).isActive = true
-        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -315,43 +345,56 @@ private final class PlaylistRowCell: UICollectionViewListCell {
     }
 }
 
-/// Plain cell-based section header (not UICollectionViewListCell, which crashes iOS 15 in _UISystemBackgroundView).
-private final class LibrarySectionHeaderCell: UICollectionViewCell {
+/// Grouped section header with an optional trailing "+" (new playlist) button.
+private final class LibrarySectionHeaderView: UITableViewHeaderFooterView {
+    let titleLabel = UILabel()
     let trailingButton = UIButton(type: .system)
     var onAdd: (() -> Void)?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        titleLabel.font = .preferredFont(forTextStyle: .footnote)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .secondaryLabel
         trailingButton.setImage(UIImage(systemName: "plus",
                                         withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
                                 for: .normal)
         trailingButton.tintColor = NativeTheme.accent
         trailingButton.accessibilityLabel = String(localized: "新建歌单")
-        trailingButton.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin, .flexibleBottomMargin]
         trailingButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
-        addSubview(trailingButton)
+        let row = UIStackView(arrangedSubviews: [titleLabel, trailingButton])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            trailingButton.widthAnchor.constraint(equalToConstant: 32),
+            trailingButton.heightAnchor.constraint(equalToConstant: 28),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor),
+        ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        trailingButton.frame = CGRect(x: bounds.width - 40, y: (bounds.height - 28) / 2, width: 32, height: 28)
-    }
-
     @objc private func addTapped() { onAdd?() }
 }
 
 /// Signed-in header: 52pt avatar, nickname (+ VIP), signature.
-private final class ProfileRowCell: UICollectionViewListCell {
+private final class LibraryProfileCell: UITableViewCell {
     private let avatar = ArtworkImageView()
     private let nameLabel = UILabel()
     private let vipBadge = VIPBadgeView()
     private let signatureLabel = UILabel()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
         avatar.shape = .circle
         nameLabel.font = .preferredFont(forTextStyle: .headline)
         nameLabel.adjustsFontForContentSizeCategory = true
@@ -370,16 +413,16 @@ private final class ProfileRowCell: UICollectionViewListCell {
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
         NSLayoutConstraint.activate([
             avatar.widthAnchor.constraint(equalToConstant: 52),
             avatar.heightAnchor.constraint(equalToConstant: 52),
-            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 4),
-            row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -4),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -4),
         ])
         isAccessibilityElement = true
-        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -398,9 +441,9 @@ private final class ProfileRowCell: UICollectionViewListCell {
 }
 
 /// Signed-out header: accent badge icon, 登录账号 and its explanation.
-private final class LoginRowCell: UICollectionViewListCell {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+private final class LibraryLoginCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         let icon = UIImageView(image: UIImage(systemName: "person.crop.circle.badge.plus",
                                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 32)))
         icon.tintColor = NativeTheme.accent
@@ -423,16 +466,16 @@ private final class LoginRowCell: UICollectionViewListCell {
         row.alignment = .center
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: contentView.layoutMarginsGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: contentView.layoutMarginsGuide.topAnchor, constant: 6),
-            row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -6),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -6),
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = "\(title.text ?? "")，\(subtitle.text ?? "")"
-        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -460,14 +503,15 @@ final class VIPBadgeView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 }
+
 /// The synced-login offers (「以…登录」) as a list row.
-private final class SyncedLoginsCell: UICollectionViewListCell {
+private final class LibrarySyncedLoginsCell: UITableViewCell {
     private let buttons = SyncedLoginButtonsView()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
         contentView.addPinnedSubview(buttons, to: contentView.layoutMarginsGuide)
-        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)

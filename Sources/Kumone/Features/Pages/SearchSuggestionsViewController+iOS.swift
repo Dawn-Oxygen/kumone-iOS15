@@ -6,7 +6,11 @@ import UIKit
 /// controller's results: a link to open when the text holds one, whole
 /// search terms, then matching songs, artists, albums and playlists in the
 /// order the service suggests.
-final class SearchSuggestionsViewController: UIViewController, UICollectionViewDelegate {
+///
+/// Uses a plain `UITableView` with manual Auto Layout cells to avoid the iOS 15
+/// `UICollectionViewListCell` / `UIListContentConfiguration`
+/// `_UISystemBackgroundView` "configuration != nil" crash.
+final class SearchSuggestionsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     enum Selection {
         case link(String)
         case keyword(String)
@@ -32,11 +36,17 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
         case playlist(Int)
     }
 
+    private struct ListSection {
+        let kind: Section
+        var header: String?
+        var rows: [Item]
+    }
+
     private let model = SearchSuggestionsModel()
     private var bag = CancellableBag()
     private var text = ""
-    private var collectionView: UICollectionView!
-    private var dataSource: UICollectionViewDiffableDataSource<Section, Item>!
+    private var tableView: UITableView!
+    private var displaySections: [ListSection] = []
     private var songs: [Int: Track] = [:]
     private var artists: [Int: ArtistSummary] = [:]
     private var albums: [Int: AlbumSummary] = [:]
@@ -45,31 +55,24 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
-        configuration.headerMode = .supplementary
-        let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
-            var config = configuration
-            if let section = self?.dataSource.sectionIdentifier(for: index), case .category = section {
-                config.headerMode = .supplementary
-            } else {
-                config.headerMode = .none
-            }
-            return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        }
-        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
-        collectionView.delegate = self
-        collectionView.keyboardDismissMode = .onDrag
-        collectionView.accessibilityIdentifier = "searchSuggestions"
-        collectionView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(collectionView)
-        adoptContentScrollView(collectionView)
+        tableView = UITableView(frame: .zero, style: .plain)
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.keyboardDismissMode = .onDrag
+        tableView.backgroundColor = .systemBackground
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 44
+        tableView.accessibilityIdentifier = "searchSuggestions"
+        tableView.register(SuggestionCell.self, forCellReuseIdentifier: "suggestion")
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tableView)
+        adoptContentScrollView(tableView)
         NSLayoutConstraint.activate([
-            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
-            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            tableView.topAnchor.constraint(equalTo: view.topAnchor),
+            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
-        configureDataSource()
         model.$suggestions
             .sinkOnMain { [weak self] _ in DispatchQueue.main.async { self?.applySnapshot() } }
             .store(in: &bag)
@@ -84,69 +87,6 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
 
     // MARK: Data
 
-    private func configureDataSource() {
-        let cell = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, item in
-            guard let self else { return }
-            var content = UIListContentConfiguration.subtitleCell()
-            content.imageProperties.tintColor = .secondaryLabel
-            content.imageProperties.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
-            content.secondaryTextProperties.color = .secondaryLabel
-            content.textProperties.numberOfLines = 1
-            content.secondaryTextProperties.numberOfLines = 1
-            switch item {
-            case .link:
-                content.image = UIImage(systemName: "link")
-                content.imageProperties.tintColor = NativeTheme.accent
-                content.text = String(localized: "打开链接")
-                content.secondaryText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                cell.accessibilityIdentifier = "searchSuggestionLink"
-            case .keyword(let keyword):
-                content = UIListContentConfiguration.cell()
-                content.image = UIImage(systemName: "magnifyingglass")
-                content.imageProperties.tintColor = .secondaryLabel
-                let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                content.text = keyword == typed ? String(localized: "搜索“\(keyword)”") : keyword
-                cell.accessibilityIdentifier = "searchSuggestionKeyword"
-            case .song(let id):
-                let track = songs[id]
-                content.image = UIImage(systemName: "music.note")
-                content.text = track?.name
-                content.secondaryText = track?.artistNames
-            case .artist(let id):
-                content = UIListContentConfiguration.cell()
-                content.image = UIImage(systemName: "person")
-                content.imageProperties.tintColor = .secondaryLabel
-                content.text = artists[id]?.name
-            case .album(let id):
-                content.image = UIImage(systemName: "opticaldisc")
-                content.text = albums[id]?.name
-                content.secondaryText = albums[id]?.artistName
-            case .playlist(let id):
-                content = UIListContentConfiguration.cell()
-                content.image = UIImage(systemName: "music.note.list")
-                content.imageProperties.tintColor = .secondaryLabel
-                content.text = playlists[id]?.name
-            }
-            cell.contentConfiguration = content
-        }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
-            elementKind: UICollectionView.elementKindSectionHeader
-        ) { [weak self] header, _, indexPath in
-            var content = UIListContentConfiguration.plainHeader()
-            if case .category(let category) = self?.dataSource.sectionIdentifier(for: indexPath.section) {
-                content.text = Self.title(of: category)
-            }
-            header.backgroundConfiguration = .clear()
-            header.contentConfiguration = content
-        }
-        dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, item in
-            view.dequeueConfiguredReusableCell(using: cell, for: indexPath, item: item)
-        }
-        dataSource.supplementaryViewProvider = { view, _, indexPath in
-            view.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
-        }
-    }
-
     private static func title(of category: SearchSuggestions.Category) -> String {
         switch category {
         case .songs: return String(localized: "单曲")
@@ -158,22 +98,21 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
 
     private func applySnapshot() {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         guard !typed.isEmpty else {
-            dataSource.apply(snapshot, animatingDifferences: false)
+            displaySections = []
+            tableView.reloadData()
             return
         }
+        var sections: [ListSection] = []
         if MusicLinkOpener.containsLink(text) {
-            snapshot.appendSections([.link])
-            snapshot.appendItems([.link])
+            sections.append(ListSection(kind: .link, rows: [.link]))
         }
         // Suggestions answer the text they were asked for; older ones would
         // flash words the user no longer types.
         let suggestions = model.suggestionsQuery == typed ? model.suggestions : SearchSuggestions()
         var seen: Set<String> = []
         let keywords = ([typed] + suggestions.keywords).filter { seen.insert($0).inserted }.prefix(8)
-        snapshot.appendSections([.keywords])
-        snapshot.appendItems(keywords.map { Item.keyword($0) })
+        sections.append(ListSection(kind: .keywords, rows: keywords.map { Item.keyword($0) }))
 
         songs = [:]; artists = [:]; albums = [:]; playlists = [:]
         for category in suggestions.order {
@@ -201,21 +140,64 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
                 }
             }
             guard !items.isEmpty else { continue }
-            snapshot.appendSections([.category(category)])
-            snapshot.appendItems(items)
+            sections.append(ListSection(kind: .category(category), header: Self.title(of: category), rows: items))
         }
-        // Labels depend on the typed text, not only on the item.
-        var relabeled = snapshot.itemIdentifiers(inSection: .keywords)
-        if snapshot.sectionIdentifiers.contains(.link) { relabeled.append(.link) }
-        snapshot.reconfigureItems(relabeled)
-        dataSource.apply(snapshot, animatingDifferences: false)
+        displaySections = sections
+        tableView.reloadData()
     }
 
-    // MARK: Selection
+    // MARK: UITableViewDataSource
 
-    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
-        collectionView.deselectItem(at: indexPath, animated: true)
-        guard let item = dataSource.itemIdentifier(for: indexPath) else { return }
+    func numberOfSections(in tableView: UITableView) -> Int { displaySections.count }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard displaySections.indices.contains(section) else { return 0 }
+        return displaySections[section].rows.count
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "suggestion", for: indexPath) as! SuggestionCell
+        guard displaySections.indices.contains(indexPath.section) else { return cell }
+        let item = displaySections[indexPath.section].rows[indexPath.row]
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch item {
+        case .link:
+            cell.show(image: "link", imageTint: NativeTheme.accent, title: String(localized: "打开链接"),
+                      subtitle: typed)
+            cell.accessibilityIdentifier = "searchSuggestionLink"
+        case .keyword(let keyword):
+            let title = keyword == typed ? String(localized: "搜索“\(keyword)”") : keyword
+            cell.show(image: "magnifyingglass", imageTint: .secondaryLabel, title: title, subtitle: nil)
+            cell.accessibilityIdentifier = "searchSuggestionKeyword"
+        case .song(let id):
+            let track = songs[id]
+            cell.show(image: "music.note", imageTint: .secondaryLabel, title: track?.name, subtitle: track?.artistNames)
+            cell.accessibilityIdentifier = nil
+        case .artist(let id):
+            cell.show(image: "person", imageTint: .secondaryLabel, title: artists[id]?.name, subtitle: nil)
+            cell.accessibilityIdentifier = nil
+        case .album(let id):
+            cell.show(image: "opticaldisc", imageTint: .secondaryLabel,
+                      title: albums[id]?.name, subtitle: albums[id]?.artistName)
+            cell.accessibilityIdentifier = nil
+        case .playlist(let id):
+            cell.show(image: "music.note.list", imageTint: .secondaryLabel, title: playlists[id]?.name, subtitle: nil)
+            cell.accessibilityIdentifier = nil
+        }
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard displaySections.indices.contains(section) else { return nil }
+        return displaySections[section].header
+    }
+
+    // MARK: UITableViewDelegate
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard displaySections.indices.contains(indexPath.section) else { return }
+        let item = displaySections[indexPath.section].rows[indexPath.row]
         let selection: Selection?
         switch item {
         case .link: selection = .link(text)
@@ -226,6 +208,56 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
         case .playlist(let id): selection = .playlist(id)
         }
         if let selection { onSelect?(selection) }
+    }
+}
+
+private final class SuggestionCell: UITableViewCell {
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let subtitleLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        iconView.contentMode = .scaleAspectFit
+        iconView.setContentHuggingPriority(.required, for: .horizontal)
+        titleLabel.font = .preferredFont(forTextStyle: .body)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.textColor = .label
+        titleLabel.numberOfLines = 1
+        subtitleLabel.font = .preferredFont(forTextStyle: .footnote)
+        subtitleLabel.adjustsFontForContentSizeCategory = true
+        subtitleLabel.textColor = .secondaryLabel
+        subtitleLabel.numberOfLines = 1
+        let labels = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
+        labels.axis = .vertical
+        labels.spacing = 1
+        let row = UIStackView(arrangedSubviews: [iconView, labels])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let guide = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            iconView.widthAnchor.constraint(equalToConstant: 24),
+            iconView.heightAnchor.constraint(equalToConstant: 24),
+            row.leadingAnchor.constraint(equalTo: guide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: guide.topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -4),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(image: String, imageTint: UIColor, title: String?, subtitle: String?) {
+        iconView.image = UIImage(systemName: image,
+                                 withConfiguration: UIImage.SymbolConfiguration(textStyle: .body))
+        iconView.tintColor = imageTint
+        titleLabel.text = title
+        subtitleLabel.text = subtitle
+        subtitleLabel.isHidden = subtitle == nil || subtitle?.isEmpty == true
     }
 }
 #endif
