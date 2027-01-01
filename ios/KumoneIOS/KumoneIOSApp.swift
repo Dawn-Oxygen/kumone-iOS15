@@ -294,7 +294,8 @@ enum NilConfigGuard {
                         chain.append(String(describing: type(of: selfObj)))
                     }
                     let stack = Thread.callStackSymbols.joined(separator: "\n")
-                    let entry = "[NilConfigGuard] \(targetName) called with nil configuration\nsuperviewChain: \(chain.joined(separator: \" < \"))\n\(stack)\n\n"
+                    let chainText = chain.joined(separator: " < ")
+                    let entry = "[NilConfigGuard] \(targetName) called with nil configuration\nsuperviewChain: \(chainText)\n\(stack)\n\n"
                     NilConfigGuard.appendHit(entry)
                 } else {
                     clearHolder = nil
