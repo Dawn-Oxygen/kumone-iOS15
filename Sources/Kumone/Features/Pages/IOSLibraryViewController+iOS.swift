@@ -25,7 +25,7 @@ final class IOSLibraryViewController: UIViewController, UITableViewDataSource, U
     private struct ListSection {
         let kind: Section
         var header: String?
-        var showsAdd: Bool
+        var showsAdd: Bool = false
         var rows: [Item]
     }
 

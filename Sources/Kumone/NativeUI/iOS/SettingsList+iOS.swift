@@ -188,7 +188,8 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
         let oldSignature = signatures
         let oldStructure = sections.map { ($0.id, $0.rows.map(\.id)) }
         let newStructure = newSections.map { ($0.id, $0.rows.map(\.id)) }
-        let structureChanged = oldStructure != newStructure
+        let structureChanged = oldStructure.map(\.0) != newStructure.map(\.0)
+            || oldStructure.map(\.1) != newStructure.map(\.1)
 
         sections = newSections
         rowsByID = newRows
@@ -197,7 +198,7 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
         // Any structural change reloads once (rare). Otherwise refresh only
         // the rows whose displayed content changed, so a slider tick or a
         // toggle keeps its cell and animation.
-        if structureChanged || !view.window {
+        if structureChanged || view.window == nil {
             tableView.reloadData()
             return
         }
