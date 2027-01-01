@@ -449,11 +449,9 @@ final class SettingsToggleCell: UICollectionViewListCell {
         if let tap = row.tapAction {
             if #available(iOS 15.4, *) {
                 accessories.insert(.detail(displayed: .always, actionHandler: tap), at: 0)
-            } else {
-                // Pre-15.4 has no tappable detail accessory; show the chevron
-                // without the action (the row itself stays tappable).
-                accessories.insert(.detail(displayed: .always), at: 0)
             }
+            // Pre-15.4 has no tappable detail accessory; the row itself stays
+            // tappable, only the chevron indicator is missing.
         }
         if row.reorderable { accessories.append(.reorder(displayed: .always)) }
         self.accessories = accessories

@@ -22,16 +22,19 @@ final class NowPlayingManager {
     /// itself is still controlled by the system and the installed app's
     /// signing identity.
     ///
-    /// Stored through a wrapper: a stored property cannot itself be marked
-    /// `@available`, but an optional whose type is iOS 16-only can.
-    private var sessionBox: NowPlayingSessionBox?
+    /// Stored type-erased as `AnyObject?`: a stored property can neither be
+    /// marked `@available` nor reference an iOS 16-only type, even wrapped in
+    /// an Optional. Every access casts inside an `#available(iOS 16.0, *)`.
+    private var sessionBox: AnyObject?
     #endif
 
     /// Where metadata is published. With a session this must be the session's
     /// own center — the default center is not associated with it.
     private var infoCenter: MPNowPlayingInfoCenter {
         #if os(iOS)
-        if #available(iOS 16.0, *), let box = sessionBox { return box.session.nowPlayingInfoCenter }
+        if #available(iOS 16.0, *), let box = sessionBox as? NowPlayingSessionBox {
+            return box.session.nowPlayingInfoCenter
+        }
         #endif
         return .default()
     }
@@ -41,7 +44,9 @@ final class NowPlayingManager {
     /// outside the session.
     private var commandCenter: MPRemoteCommandCenter {
         #if os(iOS)
-        if #available(iOS 16.0, *), let box = sessionBox { return box.session.remoteCommandCenter }
+        if #available(iOS 16.0, *), let box = sessionBox as? NowPlayingSessionBox {
+            return box.session.remoteCommandCenter
+        }
         #endif
         return .shared()
     }
@@ -61,7 +66,8 @@ final class NowPlayingManager {
     /// happens with some re-signed builds; the shared centers then take over
     /// so the lock screen and Control Center keep their controls.
     private func reclaimSessionIfNeeded(whilePlaying playing: Bool) {
-        guard #available(iOS 16.0, *), let box = sessionBox, !box.session.isActive, !activationAttemptInFlight,
+        guard #available(iOS 16.0, *), let box = sessionBox as? NowPlayingSessionBox,
+              !box.session.isActive, !activationAttemptInFlight,
               Date().timeIntervalSince(lastActivationAttempt) >= Self.activationRetryInterval
         else { return }
         activationAttemptInFlight = true

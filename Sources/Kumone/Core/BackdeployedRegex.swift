@@ -9,11 +9,11 @@ enum BackdeployedRegex {
     }
 
     static func matches(_ regex: NSRegularExpression, in string: String) -> [NSTextCheckingResult] {
-        regex.matches(in: string, range: NSRange(string.startIndex, in: string))
+        regex.matches(in: string, range: NSRange(location: 0, length: (string as NSString).length))
     }
 
     static func firstMatch(_ regex: NSRegularExpression, in string: String) -> NSTextCheckingResult? {
-        regex.firstMatch(in: string, range: NSRange(string.startIndex, in: string))
+        regex.firstMatch(in: string, range: NSRange(location: 0, length: (string as NSString).length))
     }
 
     /// Capture group `index` as a substring, or nil when the group did not
@@ -23,10 +23,6 @@ enum BackdeployedRegex {
         let range = match.range(at: index)
         guard range.location != NSNotFound, let r = Range(range, in: string) else { return nil }
         return String(string[r])
-    }
-
-    static func group(_ match: NSTextCheckingResult, _ index: Int, in string: String) -> Double? {
-        group(match, index, in: string).flatMap(Double.init)
     }
 
     /// The remainder of `string` after the end of `match`.

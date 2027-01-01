@@ -103,8 +103,8 @@ enum LyricsParser {
         for raw in yrc.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard let head = BackdeployedRegex.firstMatch(lineTag, in: line) else { continue }
-            let lineStart = (BackdeployedRegex.group(head, 1, in: line) ?? 0) / 1000
-            let lineDuration = (BackdeployedRegex.group(head, 2, in: line) ?? 0) / 1000
+            let lineStart = (BackdeployedRegex.group(head, 1, in: line).flatMap(Double.init) ?? 0) / 1000
+            let lineDuration = (BackdeployedRegex.group(head, 2, in: line).flatMap(Double.init) ?? 0) / 1000
             var words: [LyricWord] = []
             for w in BackdeployedRegex.matches(wordTag, in: line) {
                 let piece = BackdeployedRegex.group(w, 3, in: line) ?? ""
@@ -114,8 +114,8 @@ enum LyricsParser {
                     }
                     continue
                 }
-                let start = (BackdeployedRegex.group(w, 1, in: line) ?? 0) / 1000
-                let duration = (BackdeployedRegex.group(w, 2, in: line) ?? 0) / 1000
+                let start = (BackdeployedRegex.group(w, 1, in: line).flatMap(Double.init) ?? 0) / 1000
+                let duration = (BackdeployedRegex.group(w, 2, in: line).flatMap(Double.init) ?? 0) / 1000
                 words.append(LyricWord(text: piece, start: start, duration: duration))
             }
             if let first = words.indices.first {
