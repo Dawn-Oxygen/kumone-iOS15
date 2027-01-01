@@ -270,14 +270,14 @@ enum NilConfigGuard {
         for i in 0..<Int(count) {
             let m = methods[i]
             guard method_getNumberOfArguments(m) == 3 else { continue }
-            guard let retType = method_copyReturnType(m) else { continue }
-            let isVoid = retType.pointee == "v"
+            let retType = method_copyReturnType(m)
+            let isVoid = String(cString: retType) == "v"
             free(retType)
             guard isVoid else { continue }
-            guard let argType = method_copyArgumentType(m, 2) else { continue }
-            let first = argType.pointee
+            let argType = method_copyArgumentType(m, 2)
+            let firstChar = String(cString: argType).first
             free(argType)
-            guard first == "@" || first == "#" else { continue }
+            guard firstChar == "@" || firstChar == "#" else { continue }
 
             let sel = method_getName(m)
             let selName = NSStringFromSelector(sel)
@@ -289,7 +289,7 @@ enum NilConfigGuard {
                 let clearHolder: UIBackgroundConfiguration?
                 if argPtr == nil {
                     clearHolder = UIBackgroundConfiguration.clear()
-                    finalPtr = clearHolder.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }
+                    finalPtr = clearHolder.map { UnsafeRawPointer(Unmanaged.passUnretained($0 as AnyObject).toOpaque()) }
                     let stack = Thread.callStackSymbols.joined(separator: "\n")
                     let entry = "[NilConfigGuard] \(selName) called with nil configuration\n\(stack)\n\n"
                     NilConfigGuard.appendHit(entry)
