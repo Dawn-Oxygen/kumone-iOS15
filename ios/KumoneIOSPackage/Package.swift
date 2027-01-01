@@ -18,12 +18,10 @@ let package = Package(
         .target(
             name: "KumoneIOSFeature",
             dependencies: [
-                // String form resolves by product name across dependencies:
-                // `package:` would have to match the local path package's
-                // identity, which follows the checkout directory name and
-                // differs between the upstream repo ("kumone") and this
-                // fork ("kumone-iOS15").
-                "KumoneCore",
+                // `package:` must match the local path package's identity,
+                // which follows the checkout directory name. GitHub checks
+                // this fork out as "kumone-iOS15"; upstream uses "kumone".
+                .product(name: "KumoneCore", package: "kumone-iOS15"),
             ],
             path: "Sources/KumoneIOSFeature"
         ),
