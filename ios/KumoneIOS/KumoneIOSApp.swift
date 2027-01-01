@@ -138,9 +138,24 @@ private func crashSignalHandler(_ sig: Int32) {
     if let path = crashReportPath {
         let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
         if fd >= 0 {
-            var header = [CChar](repeating: 0, count: 96)
-            let n = snprintf(&header, 96, "[Signal] fatal signal %d (backtrace:\n", sig)
-            if n > 0 { _ = Darwin.write(fd, &header, Int(n)) }
+            digitsSignalWrite: do {
+                var digits = [CChar](repeating: 0, count: 32)
+                var value = Int(sig)
+                var pos = 15
+                digits[pos] = 10
+                while value > 0 {
+                    digits[pos - 1] = CChar(48 + value % 10)
+                    pos -= 1
+                    value /= 10
+                }
+                let prefix = "[Signal] "
+                prefix.withCString { p in _ = Darwin.write(fd, p, Int(strlen(p))) }
+                digits.withUnsafeBufferPointer { buf in
+                    if let base = buf.baseAddress {
+                        _ = Darwin.write(fd, base + pos, 16 - pos)
+                    }
+                }
+            }
             var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
             let count = backtrace(&frames, 64)
             backtrace_symbols_fd(&frames, Int32(count), fd)
