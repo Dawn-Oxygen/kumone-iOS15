@@ -75,19 +75,13 @@ final class NowPlayingQueueListView: UIView, UICollectionViewDelegate {
                 break
             }
         }
-        let labelRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Item> { [weak self] cell, _, item in
+        let labelRegistration = UICollectionView.CellRegistration<QueueLabelCell, Item> { [weak self] cell, _, item in
             guard case .label(let text) = item else { return }
-            var content = UIListContentConfiguration.plainHeader()
-            content.text = text
-            content.textProperties.font = .systemFont(ofSize: 11, weight: .semibold)
-            content.textProperties.color = self?.kind == .panel ? .tertiaryLabel : .secondaryLabel
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8)
-            cell.contentConfiguration = content
-            cell.backgroundConfiguration = .clear()
+            cell.show(text, color: self?.kind == .panel ? .tertiaryLabel : .secondaryLabel)
         }
         let handoffRegistration = UICollectionView.CellRegistration<UICollectionViewCell, Item> { [weak self] cell, _, _ in
             guard let self else { return }
-            cell.backgroundConfiguration = .clear()
+            cell.backgroundColor = .clear
             if self.handoff.superview !== cell.contentView {
                 self.handoff.removeFromSuperview()
                 cell.contentView.addPinnedSubview(self.handoff, insets: UIEdgeInsets(top: 0, left: self.kind == .compact ? 0 : 8,
@@ -346,6 +340,35 @@ private final class QueueRowCell: UICollectionViewCell {
 
     override var isHighlighted: Bool {
         didSet { contentView.alpha = isHighlighted ? 0.6 : 1 }
+    }
+}
+
+/// Plain section label; manual Auto Layout avoids the iOS 15
+/// `UIListContentConfiguration` / `_UISystemBackgroundView` nil crash.
+private final class QueueLabelCell: UICollectionViewCell {
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.adjustsFontForContentSizeCategory = true
+        label.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: String, color: UIColor) {
+        label.text = text
+        label.textColor = color
     }
 }
 
