@@ -136,7 +136,8 @@ nonisolated(unsafe) private var crashReportPath: UnsafeMutablePointer<CChar>?
 
 private func crashSignalHandler(_ sig: Int32) {
     if let path = crashReportPath {
-        let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+        // Append so we do not clobber the NSException reason written moments earlier.
+        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         if fd >= 0 {
             digitsSignalWrite: do {
                 var digits = [CChar](repeating: 0, count: 32)
@@ -193,8 +194,11 @@ enum CrashDiagnostics {
         crashReportPath = strdup(url.path)
 
         NSSetUncaughtExceptionHandler { exception in
-            let trace = exception.callStackSymbols.joined(separator: "\n")
-            let text = "[NSException]\nname: \(exception.name.rawValue)\nreason: \(exception.reason ?? "(none)")\n\ncallStackSymbols:\n\(trace)\n"
+            let trace = exception.callStackSymbols.isEmpty
+                ? Thread.callStackSymbols.joined(separator: "\n")
+                : exception.callStackSymbols.joined(separator: "\n")
+            let userInfo = exception.userInfo ?? [:]
+            let text = "[NSException]\nname: \(exception.name.rawValue)\nreason: \(exception.reason ?? "(none)")\n\ncallStackSymbols:\n\(trace)\nuserInfo: \(userInfo)\n"
             writeCrashTextSync(text)
         }
         for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGTRAP, SIGILL, SIGFPE] {
