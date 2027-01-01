@@ -249,7 +249,9 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
         } else if let string = pasteboard.string {
             // iOS 15 has no pattern detection; reuse the link opener's own
             // heuristic so the entry row behaves the same.
-            DispatchQueue.main.async { self?.setClipboardLink(MusicLinkOpener.containsLink(string)) }
+            DispatchQueue.main.async { [weak self] in
+                self?.setClipboardLink(MusicLinkOpener.containsLink(string))
+            }
         } else {
             setClipboardLink(false)
         }
@@ -855,7 +857,8 @@ private final class HotSearchCell: UICollectionViewCell {
 /// the system paste control reads it without a paste prompt.
 private final class ClipboardLinkCell: UICollectionViewCell {
     var onPaste: ((String) -> Void)?
-    private var pasteControl: UIPasteControl!
+    /// `UIPasteControl` on iOS 16+, a plain paste button below.
+    private var pasteButton: UIView?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -882,15 +885,33 @@ private final class ClipboardLinkCell: UICollectionViewCell {
         texts.axis = .vertical
         texts.spacing = 2
 
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconAndLabel
-        configuration.cornerStyle = .capsule
-        configuration.baseBackgroundColor = NativeTheme.accent
-        configuration.baseForegroundColor = .white
-        pasteControl = UIPasteControl(configuration: configuration)
-        pasteControl.target = self
+        let pasteControl: UIView
+        if #available(iOS 16.0, *) {
+            let configuration = UIPasteControl.Configuration()
+            configuration.displayMode = .iconAndLabel
+            configuration.cornerStyle = .capsule
+            configuration.baseBackgroundColor = NativeTheme.accent
+            configuration.baseForegroundColor = .white
+            let control = UIPasteControl(configuration: configuration)
+            control.target = self
+            control.accessibilityIdentifier = "clipboardLinkPaste"
+            pasteControl = control
+        } else {
+            // iOS 15 has no UIPasteControl; a plain button reads the
+            // pasteboard directly (the system shows its access notice).
+            let button = UIButton(type: .system)
+            button.setTitle(String(localized: "粘贴"), for: .normal)
+            button.titleLabel?.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
+            button.backgroundColor = NativeTheme.accent
+            button.setTitleColor(.white, for: .normal)
+            button.layer.cornerRadius = 17
+            button.layer.cornerCurve = .continuous
+            button.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
+            button.accessibilityIdentifier = "clipboardLinkPaste"
+            pasteControl = button
+        }
         pasteControl.translatesAutoresizingMaskIntoConstraints = false
-        pasteControl.accessibilityIdentifier = "clipboardLinkPaste"
+        pasteButton = pasteControl
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier,
                                                                               UTType.plainText.identifier])
 
@@ -903,6 +924,16 @@ private final class ClipboardLinkCell: UICollectionViewCell {
             pasteControl.widthAnchor.constraint(equalToConstant: 92),
         ])
         accessibilityIdentifier = "clipboardLinkRow"
+    }
+
+    /// iOS 15 fallback for the system paste control.
+    @objc private func pasteTapped() {
+        let pasteboard = UIPasteboard.general
+        if let url = pasteboard.url {
+            onPaste?(url.absoluteString)
+        } else if let string = pasteboard.string, !string.isEmpty {
+            onPaste?(string)
+        }
     }
 
     @available(*, unavailable)

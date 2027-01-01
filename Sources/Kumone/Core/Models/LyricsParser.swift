@@ -68,21 +68,21 @@ enum LyricsParser {
     /// per line and both `.` / `:` millisecond separators.
     static func parseLRC(_ lrc: String) -> [(time: TimeInterval, text: String)] {
         var result: [(TimeInterval, String)] = []
-        let timeTag = #/\[(\d+):(\d+)(?:[.:](\d+))?\]/#
+        // NSRegularExpression stands in for Swift Regex (iOS 16+).
+        let timeTag = BackdeployedRegex.make("\\[(\\d+):(\\d+)(?:[.:](\\d+))?\\]")
 
         for rawLine in lrc.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty else { continue }
-            let matches = line.matches(of: timeTag)
-            guard !matches.isEmpty else { continue }
+            let matches = BackdeployedRegex.matches(timeTag, in: line)
             guard let lastMatch = matches.last else { continue }
-            let content = String(line[lastMatch.range.upperBound...])
+            let content = BackdeployedRegex.suffix(after: lastMatch, in: line)
                 .trimmingCharacters(in: .whitespaces)
             for match in matches {
-                let min = Double(match.output.1) ?? 0
-                let sec = Double(match.output.2) ?? 0
+                let min = BackdeployedRegex.group(match, 1, in: line) ?? 0
+                let sec = BackdeployedRegex.group(match, 2, in: line) ?? 0
                 var frac = 0.0
-                if let msStr = match.output.3, let ms = Double(msStr) {
+                if let msStr = BackdeployedRegex.group(match, 3, in: line), let ms = Double(msStr) {
                     frac = ms / pow(10, Double(msStr.count))
                 }
                 result.append((min * 60 + sec + frac, content))
@@ -97,25 +97,25 @@ enum LyricsParser {
     /// skipped. A blank token — the gap between two words — rides on the word
     /// before it, so the words' text joined is the line's text.
     static func parseYRC(_ yrc: String) -> [LyricLine] {
-        let lineTag = #/^\[(\d+),(\d+)\]/#
-        let wordTag = #/\((\d+),(\d+),\d+\)([^(]*)/#
+        let lineTag = BackdeployedRegex.make("^\\[(\\d+),(\\d+)\\]")
+        let wordTag = BackdeployedRegex.make("\\((\\d+),(\\d+),\\d+\\)([^(]*)")
         var lines: [LyricLine] = []
         for raw in yrc.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            guard let head = line.firstMatch(of: lineTag) else { continue }
-            let lineStart = (Double(head.output.1) ?? 0) / 1000
-            let lineDuration = (Double(head.output.2) ?? 0) / 1000
+            guard let head = BackdeployedRegex.firstMatch(lineTag, in: line) else { continue }
+            let lineStart = (BackdeployedRegex.group(head, 1, in: line) ?? 0) / 1000
+            let lineDuration = (BackdeployedRegex.group(head, 2, in: line) ?? 0) / 1000
             var words: [LyricWord] = []
-            for w in line.matches(of: wordTag) {
-                let piece = String(w.output.3)
+            for w in BackdeployedRegex.matches(wordTag, in: line) {
+                let piece = BackdeployedRegex.group(w, 3, in: line) ?? ""
                 if piece.allSatisfy(\.isWhitespace) {
                     if let last = words.indices.last {
                         words[last] = words[last].replacingText(words[last].text + piece)
                     }
                     continue
                 }
-                let start = (Double(w.output.1) ?? 0) / 1000
-                let duration = (Double(w.output.2) ?? 0) / 1000
+                let start = (BackdeployedRegex.group(w, 1, in: line) ?? 0) / 1000
+                let duration = (BackdeployedRegex.group(w, 2, in: line) ?? 0) / 1000
                 words.append(LyricWord(text: piece, start: start, duration: duration))
             }
             if let first = words.indices.first {

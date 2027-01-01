@@ -19,7 +19,12 @@ final class IOSUpdaterViewController: UIViewController {
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .pageSheet
         if let sheet = sheetPresentationController {
-            sheet.detents = [.custom { _ in 360 }]
+            if #available(iOS 16.0, *) {
+                sheet.detents = [.custom { _ in 360 }]
+            } else {
+                // iOS 15 has no custom detents; medium is the closest fit.
+                sheet.detents = [.medium()]
+            }
         }
     }
 

@@ -21,15 +21,17 @@ final class NowPlayingManager {
     /// centers. This is the client-side hardening for #124/#40 — the launch
     /// itself is still controlled by the system and the installed app's
     /// signing identity.
-    @available(iOS 16.0, *)
-    private var session: MPNowPlayingSession?
+    ///
+    /// Stored through a wrapper: a stored property cannot itself be marked
+    /// `@available`, but an optional whose type is iOS 16-only can.
+    private var sessionBox: NowPlayingSessionBox?
     #endif
 
     /// Where metadata is published. With a session this must be the session's
     /// own center — the default center is not associated with it.
     private var infoCenter: MPNowPlayingInfoCenter {
         #if os(iOS)
-        if #available(iOS 16.0, *), let session { return session.nowPlayingInfoCenter }
+        if #available(iOS 16.0, *), let box = sessionBox { return box.session.nowPlayingInfoCenter }
         #endif
         return .default()
     }
@@ -39,7 +41,7 @@ final class NowPlayingManager {
     /// outside the session.
     private var commandCenter: MPRemoteCommandCenter {
         #if os(iOS)
-        if #available(iOS 16.0, *), let session { return session.remoteCommandCenter }
+        if #available(iOS 16.0, *), let box = sessionBox { return box.session.remoteCommandCenter }
         #endif
         return .shared()
     }
@@ -59,12 +61,12 @@ final class NowPlayingManager {
     /// happens with some re-signed builds; the shared centers then take over
     /// so the lock screen and Control Center keep their controls.
     private func reclaimSessionIfNeeded(whilePlaying playing: Bool) {
-        guard #available(iOS 16.0, *), let session, !session.isActive, !activationAttemptInFlight,
+        guard #available(iOS 16.0, *), let box = sessionBox, !box.session.isActive, !activationAttemptInFlight,
               Date().timeIntervalSince(lastActivationAttempt) >= Self.activationRetryInterval
         else { return }
         activationAttemptInFlight = true
         lastActivationAttempt = Date()
-        session.becomeActiveIfPossible { [weak self] success in
+        box.session.becomeActiveIfPossible { [weak self] success in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.activationAttemptInFlight = false
@@ -76,8 +78,8 @@ final class NowPlayingManager {
     /// Gives up the session: commands move to `MPRemoteCommandCenter.shared()`
     /// and the current metadata is republished on the default info center.
     private func fallBackToSharedCenters() {
-        guard #available(iOS 16.0, *), session != nil, let player else { return }
-        session = nil
+        guard #available(iOS 16.0, *), sessionBox != nil, let player else { return }
+        sessionBox = nil
         registerRemoteCommands(for: player)
         let rate = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         infoCenter.nowPlayingInfo = info.isEmpty ? nil : info
@@ -97,7 +99,7 @@ final class NowPlayingManager {
             // We publish the full dictionary ourselves (elapsed time, queue
             // count, artwork), which the automatic publisher would omit.
             session.automaticallyPublishesNowPlayingInfo = false
-            self.session = session
+            self.sessionBox = NowPlayingSessionBox(session)
             session.becomeActiveIfPossible { _ in }
         }
         #endif
@@ -281,3 +283,17 @@ final class NowPlayingManager {
         commandCenter.likeCommand.isActive = false
     }
 }
+
+#if os(iOS)
+/// Lets `NowPlayingManager` hold an iOS 16-only `MPNowPlayingSession` in an
+/// optional stored property without marking the property `@available`, which
+/// Swift forbids. Access is always guarded by `#available(iOS 16.0, *)`.
+@available(iOS 16.0, *)
+private final class NowPlayingSessionBox {
+    let session: MPNowPlayingSession
+
+    init(_ session: MPNowPlayingSession) {
+        self.session = session
+    }
+}
+#endif

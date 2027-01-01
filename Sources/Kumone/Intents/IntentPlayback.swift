@@ -15,7 +15,8 @@ enum KumoneIntentError: Error, Equatable {
     case service
 
     /// The message Siri speaks. Keys live in Localizable.strings like every
-    /// other string in the app.
+    /// other string in the app. Only the iOS 16+ App Intents layer reads it.
+    @available(iOS 16.0, macOS 13.0, *)
     var spokenMessage: LocalizedStringResource {
         switch self {
         case .setupRequired: return "请先打开 Kumone 完成首次设置。"
@@ -43,6 +44,7 @@ enum KumoneIntentError: Error, Equatable {
     }
 }
 
+@available(iOS 16.0, macOS 13.0, *)
 extension KumoneIntentError: LocalizedError {
     var errorDescription: String? { String(localized: spokenMessage) }
 }

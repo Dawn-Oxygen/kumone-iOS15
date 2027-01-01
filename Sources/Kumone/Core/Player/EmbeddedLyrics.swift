@@ -61,15 +61,17 @@ struct EmbeddedLyrics: Equatable, Sendable {
     /// each pair is moved to a translation body. Anything else is left as is.
     static func splitBilingual(_ text: String) -> (main: String, translation: String?) {
         let lines = text.components(separatedBy: "\n")
-        let stamp = #/^\s*(\[\d+:\d+(?:[.:]\d+)?\])+/#
+        let stamp = BackdeployedRegex.make("^\\s*(\\[\\d+:\\d+(?:[.:]\\d+)?\\])+")
         var seen: [String: Int] = [:]
         var stamped = 0
         for line in lines {
-            guard let match = line.firstMatch(of: stamp) else { continue }
-            let content = line[match.range.upperBound...].trimmingCharacters(in: .whitespaces)
+            guard let match = BackdeployedRegex.firstMatch(stamp, in: line) else { continue }
+            let content = BackdeployedRegex.suffix(after: match, in: line)
+                .trimmingCharacters(in: .whitespaces)
             guard !content.isEmpty else { continue }
             stamped += 1
-            seen[String(match.output.0).trimmingCharacters(in: .whitespaces), default: 0] += 1
+            let key = stampedPrefix(match, in: line).trimmingCharacters(in: .whitespaces)
+            seen[key, default: 0] += 1
         }
         let pairs = seen.values.filter { $0 == 2 }.count
         guard stamped > 0, pairs * 2 * 10 >= stamped * 6 else { return (text, nil) }
@@ -77,12 +79,13 @@ struct EmbeddedLyrics: Equatable, Sendable {
         var translation: [String] = []
         var counts: [String: Int] = [:]
         for line in lines {
-            guard let match = line.firstMatch(of: stamp) else {
+            guard let match = BackdeployedRegex.firstMatch(stamp, in: line) else {
                 main.append(line)
                 continue
             }
-            let key = String(match.output.0).trimmingCharacters(in: .whitespaces)
-            let content = line[match.range.upperBound...].trimmingCharacters(in: .whitespaces)
+            let key = stampedPrefix(match, in: line).trimmingCharacters(in: .whitespaces)
+            let content = BackdeployedRegex.suffix(after: match, in: line)
+                .trimmingCharacters(in: .whitespaces)
             counts[key, default: 0] += 1
             if counts[key] == 2, !content.isEmpty, seen[key] == 2 {
                 translation.append(line)
@@ -91,6 +94,13 @@ struct EmbeddedLyrics: Equatable, Sendable {
             }
         }
         return (main.joined(separator: "\n"), translation.joined(separator: "\n"))
+    }
+
+    /// The whole matched timestamp-prefix (group 0), e.g. `[00:12.50][00:14]`.
+    private static func stampedPrefix(_ match: NSTextCheckingResult, in line: String) -> String {
+        let range = match.range
+        guard let r = Range(range, in: line) else { return "" }
+        return String(line[r])
     }
 }
 

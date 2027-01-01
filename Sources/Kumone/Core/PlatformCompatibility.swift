@@ -125,3 +125,21 @@ public struct MonotonicInstant: Sendable, Hashable, Comparable {
         other.nanoseconds >= nanoseconds ? other.nanoseconds - nanoseconds : nanoseconds - other.nanoseconds
     }
 }
+
+/// NSLock-backed stand-in for `OSAllocatedUnfairLock` (iOS 16+) so the
+/// deployment target stays at iOS 15. Same shape: an initial state plus
+/// `withLock` with an `inout` body.
+public final class Locked<State>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: State
+
+    public init(initialState: State) {
+        self.state = initialState
+    }
+
+    public func withLock<R>(_ body: (inout State) throws -> R) rethrows -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body(&state)
+    }
+}

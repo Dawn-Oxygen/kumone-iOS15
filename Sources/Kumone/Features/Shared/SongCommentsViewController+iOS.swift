@@ -312,8 +312,16 @@ final class SongCommentsViewController: UIViewController, UISheetPresentationCon
     private func updateToastVisibility() {
         guard style == .sheet else { return }
         let detent = sheetPresentationController?.selectedDetentIdentifier
+        var firstDetentIsMedium = false
+        if #available(iOS 16.0, *) {
+            firstDetentIsMedium = sheetPresentationController?.detents.first?.identifier == .medium
+        } else {
+            // iOS 15 detents carry no identifier; this class's compact sheets
+            // always lead with `.medium()` (set by SongCommentsPresenter).
+            firstDetentIsMedium = sheetPresentationController?.detents.count == 2
+        }
         toastOverlay.isHidden = detent == .medium
-            || (detent == nil && sheetPresentationController?.detents.first?.identifier == .medium
+            || (detent == nil && firstDetentIsMedium
                 && traitCollection.horizontalSizeClass == .compact)
     }
 

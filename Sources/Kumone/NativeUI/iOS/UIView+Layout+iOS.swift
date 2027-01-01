@@ -105,9 +105,11 @@ extension UIDeferredMenuElement {
     /// `uncached` is iOS 16+; iOS 15 falls back to the cached form. The call
     /// sites rebuild their menus every time they open, so caching is
     /// harmless there.
-    static func uncacheable(_ provider: @escaping ([UIMenuElement]) -> Void) -> UIDeferredMenuElement {
-        if #available(iOS 16.0, *) { return .uncached(provider) }
-        return UIDeferredMenuElement(provider)
+    static func uncacheable(
+        _ handler: @escaping (@escaping ([UIMenuElement]) -> Void) -> Void
+    ) -> UIDeferredMenuElement {
+        if #available(iOS 16.0, *) { return .uncached(handler) }
+        return UIDeferredMenuElement(handler)
     }
 }
 #endif

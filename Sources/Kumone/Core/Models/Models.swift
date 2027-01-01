@@ -480,7 +480,8 @@ struct RecentPlay: Decodable, Hashable {
 
 enum Formatters {
     private static var usesChineseUnits: Bool {
-        Locale.current.language.languageCode?.identifier == "zh"
+        // Locale.language is iOS 16+; languageCode is available since iOS 2.
+        Locale.current.languageCode == "zh"
     }
 
     static func playCount(_ count: Int) -> String {

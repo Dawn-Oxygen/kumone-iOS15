@@ -447,7 +447,13 @@ final class SettingsToggleCell: UICollectionViewListCell {
             .customView(configuration: .init(customView: toggle, placement: .trailing(), reservedLayoutWidth: .actual)),
         ]
         if let tap = row.tapAction {
-            accessories.insert(.detail(displayed: .always, actionHandler: tap), at: 0)
+            if #available(iOS 15.4, *) {
+                accessories.insert(.detail(displayed: .always, actionHandler: tap), at: 0)
+            } else {
+                // Pre-15.4 has no tappable detail accessory; show the chevron
+                // without the action (the row itself stays tappable).
+                accessories.insert(.detail(displayed: .always), at: 0)
+            }
         }
         if row.reorderable { accessories.append(.reorder(displayed: .always)) }
         self.accessories = accessories
