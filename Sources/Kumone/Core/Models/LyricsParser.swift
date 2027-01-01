@@ -79,8 +79,8 @@ enum LyricsParser {
             let content = BackdeployedRegex.suffix(after: lastMatch, in: line)
                 .trimmingCharacters(in: .whitespaces)
             for match in matches {
-                let min = BackdeployedRegex.group(match, 1, in: line) ?? 0
-                let sec = BackdeployedRegex.group(match, 2, in: line) ?? 0
+                let min = BackdeployedRegex.group(match, 1, in: line).flatMap(Double.init) ?? 0
+                let sec = BackdeployedRegex.group(match, 2, in: line).flatMap(Double.init) ?? 0
                 var frac = 0.0
                 if let msStr = BackdeployedRegex.group(match, 3, in: line), let ms = Double(msStr) {
                     frac = ms / pow(10, Double(msStr.count))
