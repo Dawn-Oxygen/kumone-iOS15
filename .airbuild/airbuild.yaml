@@ -18,4 +18,4 @@ build:
   artifact:
     path: .airbuild/artifacts/Kumone.xcarchive
 signing:
-  bundles: [sb.moe.kumone-ios]
+  bundles: [sb.moe.kumone]
