@@ -90,6 +90,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             didCheckCrashReport = true
             CrashDiagnostics.checkOnLaunch(presenter: root)
         }
+        if let root {
+            // Keep watching during this session in case a guarded nil config is hit later.
+            NilConfigGuard.startWatching(presenter: root)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
@@ -192,6 +196,7 @@ enum CrashDiagnostics {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         let url = (docs ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("last-crash.txt")
         crashReportPath = strdup(url.path)
+        NilConfigGuard.install()
 
         NSSetUncaughtExceptionHandler { exception in
             let trace = exception.callStackSymbols.isEmpty
@@ -234,5 +239,122 @@ enum CrashDiagnostics {
             })
             top.present(alert, animated: true)
         }
+    }
+}
+
+// MARK: - Nil background configuration guard (iOS 15 diagnostic)
+
+/// Hooks void-returning configuration setters on UIKit's private
+/// `_UISystemBackgroundView` so a nil configuration never asserts; instead we
+/// substitute a clear configuration and record the exact caller stack.
+enum NilConfigGuard {
+    private typealias OrigFn = @convention(c) (AnyObject, Selector, UnsafeRawPointer?) -> Void
+
+    nonisolated(unsafe) private static var originalIMPs: [String: IMP] = [:]
+    nonisolated(unsafe) private static var locked = false
+
+    private static var hitsURL: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let dir = docs ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return dir.appendingPathComponent("nil-config-hits.txt")
+    }
+
+    static func install() {
+        guard !locked else { return }
+        locked = true
+        guard let cls = NSClassFromString("_UISystemBackgroundView") as? AnyClass else { return }
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(cls, &count) else { return }
+        defer { free(methods) }
+
+        for i in 0..<Int(count) {
+            let m = methods[i]
+            guard method_getNumberOfArguments(m) == 3 else { continue }
+            guard let retType = method_copyReturnType(m) else { continue }
+            let isVoid = retType.pointee == "v"
+            free(retType)
+            guard isVoid else { continue }
+            guard let argType = method_copyArgumentType(m, 2) else { continue }
+            let first = argType.pointee
+            free(argType)
+            guard first == "@" || first == "#" else { continue }
+
+            let sel = method_getName(m)
+            let selName = NSStringFromSelector(sel)
+            let origIMP = method_getImplementation(m)
+            originalIMPs[selName] = origIMP
+
+            let block: @convention(block) (AnyObject, UnsafeRawPointer?) -> Void = { selfObj, argPtr in
+                var finalPtr = argPtr
+                let clearHolder: UIBackgroundConfiguration?
+                if argPtr == nil {
+                    clearHolder = UIBackgroundConfiguration.clear()
+                    finalPtr = clearHolder.map { Unmanaged.passUnretained($0 as AnyObject).toOpaque() }
+                    let stack = Thread.callStackSymbols.joined(separator: "\n")
+                    let entry = "[NilConfigGuard] \(selName) called with nil configuration\n\(stack)\n\n"
+                    NilConfigGuard.appendHit(entry)
+                } else {
+                    clearHolder = nil
+                }
+                withExtendedLifetime(clearHolder) {
+                    if let imp = NilConfigGuard.originalIMPs[selName] {
+                        let fn = unsafeBitCast(imp, to: OrigFn.self)
+                        fn(selfObj, sel, finalPtr)
+                    }
+                }
+            }
+            method_setImplementation(m, imp_implementationWithBlock(block))
+        }
+    }
+
+    nonisolated static func appendHit(_ text: String) {
+        let url = hitsURL
+        let data = text.data(using: .utf8) ?? Data()
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private static var watchingTimer: Timer?
+    private static var lastShownCount = 0
+    private static weak var watchPresenter: UIViewController?
+
+    static func startWatching(presenter: UIViewController) {
+        watchPresenter = presenter
+        guard watchingTimer == nil else { return }
+        watchingTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { _ in
+            checkGuardHits()
+        }
+    }
+
+    static func checkGuardHits() {
+        let url = hitsURL
+        guard let data = try? Data(contentsOf: url), data.count > 0,
+              let text = String(data: data, encoding: .utf8) else { return }
+        let count = text.components(separatedBy: "[NilConfigGuard]").count - 1
+        guard count > lastShownCount else { return }
+        lastShownCount = count
+
+        guard let presenter = watchPresenter else { return }
+        var top = presenter
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let preview = String(text.suffix(4000))
+        let alert = UIAlertController(
+            title: "已拦截背景异常（未闪退）",
+            message: "App 检测到 \(count) 次空背景配置，已自动兜底继续运行。请把日志发给我定位根源：\n\n\(preview)",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "复制日志", style: .default) { _ in
+            UIPasteboard.general.string = text
+            try? FileManager.default.removeItem(at: url)
+        })
+        alert.addAction(UIAlertAction(title: "暂不", style: .cancel) { _ in
+            try? FileManager.default.removeItem(at: url)
+        })
+        top.present(alert, animated: true)
     }
 }
