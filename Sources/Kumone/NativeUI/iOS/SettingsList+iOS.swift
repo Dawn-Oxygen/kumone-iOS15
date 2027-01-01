@@ -242,14 +242,16 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             }
         }
 
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        // Use plain UICollectionViewCell (not UICollectionViewListCell) for supplementary
+        // views: iOS 15 crashes in _UISystemBackgroundView when a list cell is a header/footer.
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] cell, _, indexPath in
             var content = UIListContentConfiguration.groupedHeader()
             content.text = self?.section(at: indexPath.section)?.header
             cell.contentConfiguration = content
         }
-        let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        let footer = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
             elementKind: UICollectionView.elementKindSectionFooter
         ) { [weak self] cell, _, indexPath in
             var content = UIListContentConfiguration.groupedFooter()

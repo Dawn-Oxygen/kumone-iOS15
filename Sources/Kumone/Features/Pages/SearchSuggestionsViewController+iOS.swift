@@ -129,7 +129,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
             }
             cell.contentConfiguration = content
         }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        let header = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] header, _, indexPath in
             var content = UIListContentConfiguration.plainHeader()

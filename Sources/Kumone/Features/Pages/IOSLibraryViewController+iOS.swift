@@ -169,7 +169,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             }
         }
 
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        let header = UICollectionView.SupplementaryRegistration<LibrarySectionHeaderCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] cell, _, indexPath in
             guard let self, let section = dataSource.sectionIdentifier(for: indexPath.section) else { return }
@@ -180,20 +180,12 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             case .subscribed: content.text = String(localized: "收藏的歌单")
             default: content.text = nil
             }
-            cell.contentConfiguration = content
+            cell.trailingButton.isHidden = section != .created
+            cell.onAdd = { [weak self] in self?.promptNewPlaylist() }
             if section == .created {
-                let button = UIButton(type: .system)
-                button.setImage(UIImage(systemName: "plus",
-                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
-                                for: .normal)
-                button.tintColor = NativeTheme.accent
-                button.accessibilityLabel = String(localized: "新建歌单")
-                button.addAction(UIAction { [weak self] _ in self?.promptNewPlaylist() }, for: .touchUpInside)
-                button.frame = CGRect(x: 0, y: 0, width: 32, height: 28)
-                cell.accessories = [.customView(configuration: .init(customView: button, placement: .trailing()))]
-            } else {
-                cell.accessories = []
+                content.directionalLayoutMargins.trailing = 48
             }
+            cell.contentConfiguration = content
         }
         dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
             collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
@@ -318,6 +310,34 @@ private final class PlaylistRowCell: UICollectionViewListCell {
         cover.setURL(playlist.coverURL?.resizedImageURL(80))
         accessibilityLabel = "\(playlist.name)，\(countLabel.text ?? "")"
     }
+}
+
+/// Plain cell-based section header (not UICollectionViewListCell, which crashes iOS 15 in _UISystemBackgroundView).
+private final class LibrarySectionHeaderCell: UICollectionViewCell {
+    let trailingButton = UIButton(type: .system)
+    var onAdd: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        trailingButton.setImage(UIImage(systemName: "plus",
+                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+                                for: .normal)
+        trailingButton.tintColor = NativeTheme.accent
+        trailingButton.accessibilityLabel = String(localized: "新建歌单")
+        trailingButton.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        trailingButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
+        addSubview(trailingButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        trailingButton.frame = CGRect(x: bounds.width - 40, y: (bounds.height - 28) / 2, width: 32, height: 28)
+    }
+
+    @objc private func addTapped() { onAdd?() }
 }
 
 /// Signed-in header: 52pt avatar, nickname (+ VIP), signature.

@@ -159,7 +159,7 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
                 return collectionView.dequeueConfiguredReusableCell(using: playlistRow, for: indexPath, item: item)
             }
         }
-        let header = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(
+        let header = UICollectionView.SupplementaryRegistration<SidebarSectionHeaderCell>(
             elementKind: UICollectionView.elementKindSectionHeader
         ) { [weak self] cell, _, indexPath in
             guard let self, let section = dataSource.sectionIdentifier(for: indexPath.section) else { return }
@@ -170,20 +170,12 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
             case .subscribed: content.text = String(localized: "收藏的歌单")
             case .browse: content.text = nil
             }
-            cell.contentConfiguration = content
+            cell.trailingButton.isHidden = section != .created
+            cell.onAdd = { [weak self] in self?.promptNewPlaylist() }
             if section == .created {
-                let button = UIButton(type: .system)
-                button.setImage(UIImage(systemName: "plus",
-                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)),
-                                for: .normal)
-                button.tintColor = .secondaryLabel
-                button.accessibilityLabel = String(localized: "新建歌单")
-                button.frame = CGRect(x: 0, y: 0, width: 28, height: 28)
-                button.addAction(UIAction { [weak self] _ in self?.promptNewPlaylist() }, for: .touchUpInside)
-                cell.accessories = [.customView(configuration: .init(customView: button, placement: .trailing()))]
-            } else {
-                cell.accessories = []
+                content.directionalLayoutMargins.trailing = 44
             }
+            cell.contentConfiguration = content
         }
         dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
             collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
@@ -287,6 +279,33 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
 
 /// A sidebar row: accent icon + label, or a 22pt playlist cover + 12.5pt
 /// name; the current page gets a soft rounded highlight (not the system tint).
+private final class SidebarSectionHeaderCell: UICollectionViewCell {
+    let trailingButton = UIButton(type: .system)
+    var onAdd: (() -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        trailingButton.setImage(UIImage(systemName: "plus",
+                                        withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)),
+                                for: .normal)
+        trailingButton.tintColor = .secondaryLabel
+        trailingButton.accessibilityLabel = String(localized: "新建歌单")
+        trailingButton.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        trailingButton.addTarget(self, action: #selector(addTapped), for: .touchUpInside)
+        addSubview(trailingButton)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        trailingButton.frame = CGRect(x: bounds.width - 36, y: (bounds.height - 28) / 2, width: 28, height: 28)
+    }
+
+    @objc private func addTapped() { onAdd?() }
+}
+
 private final class SidebarRowCell: UICollectionViewListCell {
     private let cover = ArtworkImageView()
     private let iconView = UIImageView()
