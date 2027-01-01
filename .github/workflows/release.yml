@@ -150,7 +150,9 @@ jobs:
     # Runs beside the macOS job instead of after it.
     # iPhone Duo inner display needs the iOS 27.1 SDK (Apple docs);
     # GitHub's xcode-27 image defaults to Xcode 27.1.
-    runs-on: xcode-27
+    # Fork build: xcode-27 runner capacity is saturated upstream, so build
+    # on macos-26 (Xcode 26 / iOS 26 SDK covers every API this app compiles).
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
         with:
