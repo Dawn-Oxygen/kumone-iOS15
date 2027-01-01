@@ -377,7 +377,7 @@ struct SongCommentsTests {
         let like = Task { try await content.toggleLike(commentID: 5) }
         var waited = 0
         while !content.pendingLikes.contains(5), waited < 400 {
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(nanoseconds: 5_000_000)
             waited += 1
         }
         // Shown liked at once, in both sections, before the service answers.

@@ -828,7 +828,7 @@ struct UnblockPrecedenceTests {
         let query = log.requests.first?.0.url?.query ?? ""
         #expect(query.contains("interval=04:29"))
         await Task.yield()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(nanoseconds: 50_000_000)
         #expect(store.item(id: item.id)?.status == .ready(sources: ["kw", "tx", "wy"]))
     }
 

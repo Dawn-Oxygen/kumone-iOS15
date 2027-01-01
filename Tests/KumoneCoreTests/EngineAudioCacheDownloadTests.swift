@@ -49,9 +49,9 @@ struct EngineAudioCacheDownloadTests {
     private func waitUntil(_ condition: () async -> Bool) async throws {
         // Polls, so a healthy run returns at once; the bound only has to
         // survive a loaded CI runner, where 3 s proved too short.
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        while !(await condition()), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
+        let deadline = MonotonicInstant.now.advanced(bySeconds: 20)
+        while !(await condition()), MonotonicInstant.now < deadline {
+            try await Task.sleep(nanoseconds: 1_000_000)
         }
         try #require(await condition())
     }

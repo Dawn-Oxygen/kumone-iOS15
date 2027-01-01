@@ -74,7 +74,7 @@ private final class DownloadHarness {
          metadataReader: ((Int, String) async -> Track?)? = nil, freeBytes: Int64? = nil,
          metadataFetcher: @escaping DownloadManager.MetadataFetcher = { _, _ in },
          sourceFetcher: DownloadManager.SourceFetcher? = nil, allowsSources: Bool = false,
-         retrySleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) throws {
+         retrySleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kumone-download-tests-\(UUID())")
         fixture = try OfflineAudioFixture()
         track = try JSONDecoder().decode(Track.self, from: Data("{\"id\":1,\"name\":\"Offline fixture\",\"dt\":3000}".utf8))
@@ -113,7 +113,7 @@ private final class DownloadHarness {
 private func waitForDownload(_ condition: () -> Bool) async throws {
     for _ in 0..<500 {
         if condition() { return }
-        try await Task.sleep(for: .milliseconds(10))
+        try await Task.sleep(nanoseconds: 10_000_000)
     }
     struct Timeout: Error {}
     Issue.record("Download state did not settle")
@@ -130,9 +130,9 @@ private final class DownloadRestoreGate {
 
 @MainActor
 private final class DownloadRetryClock {
-    var delays: [Duration] = []
+    var delays: [TimeInterval] = []
     var pending: [CheckedContinuation<Void, Never>] = []
-    func sleep(_ delay: Duration) async {
+    func sleep(_ delay: TimeInterval) async {
         delays.append(delay)
         await withCheckedContinuation { pending.append($0) }
     }
@@ -182,9 +182,9 @@ struct DownloadManagerTests {
         try await waitForDownload { replacement.entered }
         first.open()
         try await waitForDownload { firstReturned }
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(nanoseconds: 30_000_000)
         h.manager.setNetwork(h.manager.network)
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(nanoseconds: 30_000_000)
         #expect(calls == 2)
         replacement.open()
     }
@@ -395,7 +395,7 @@ struct DownloadManagerTests {
         #expect(!h.transport.started[1].resumed)
         #expect(h.manager.progress.fraction(for: h.manager.jobs[0]) == 0)
         h.transport.continuation.yield(.progress(token: first.token, received: 100, expected: 100))
-        try await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(nanoseconds: 20_000_000)
         #expect(h.manager.progress.fraction(for: h.manager.jobs[0]) == 0)
         let total = h.fixture.descriptor.byteCount
         h.transport.continuation.yield(.progress(token: h.transport.started[1].token, received: total / 4, expected: total))
@@ -707,9 +707,9 @@ struct DownloadManagerTests {
         var counts: [Int] = []
         let observer = h.manager.$offlineTracks.dropFirst().sink { counts.append($0.filter(\.isDownloaded).count) }
         defer { observer.cancel() }
-        let start = ContinuousClock.now
+        let start = MonotonicInstant.now
         #expect(await h.manager.deleteLocalAudio(trackIDs: Set(1...600)))
-        print("Removed 600 downloaded songs in \(start.duration(to: .now))")
+        print("Removed 600 downloaded songs in \(start.milliseconds(to: .now)) ms")
         #expect(!counts.isEmpty && counts.allSatisfy { $0 == 0 })
         let saved = try await h.persistence.load()
         #expect(saved.revision == revision + 1)
@@ -760,9 +760,9 @@ struct DownloadManagerTests {
         let revision = try await h.persistence.load().revision
         var pausedCounts: [Int] = []
         let observer = h.manager.$jobs.dropFirst().sink { jobs in pausedCounts.append(jobs.filter { $0.status == .paused }.count) }
-        let start = ContinuousClock.now
+        let start = MonotonicInstant.now
         await h.manager.pauseCollection("playlist:600")
-        print("Paused 600 songs in \(start.duration(to: .now))")
+        print("Paused 600 songs in \(start.milliseconds(to: .now)) ms")
         observer.cancel()
         #expect(!pausedCounts.isEmpty && pausedCounts.allSatisfy { $0 == 600 })
         let pausedCatalog = try await h.persistence.load()
@@ -797,9 +797,9 @@ struct DownloadManagerTests {
             counts.append(jobs.filter { !$0.owners.isEmpty && ![.complete, .cancelled].contains($0.status) }.count)
         }
         defer { observer.cancel() }
-        let start = ContinuousClock.now
+        let start = MonotonicInstant.now
         await h.manager.cancelAll()
-        print("Cancelled 600 tasks in \(start.duration(to: .now))")
+        print("Cancelled 600 tasks in \(start.milliseconds(to: .now)) ms")
         #expect(!counts.isEmpty && counts.allSatisfy { $0 == 0 })
         #expect(h.transport.started.count == 3)
         #expect(h.manager.pendingJobs.isEmpty && h.manager.downloadedSongs().map(\.id) == [1])
@@ -811,7 +811,7 @@ struct DownloadManagerTests {
             #expect(h.transport.cancelled.contains(transfer.token))
             try h.transport.finish(transfer)
         }
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(nanoseconds: 30_000_000)
         #expect(h.manager.pendingJobs.isEmpty && h.manager.downloadedSongs().map(\.id) == [1])
         #expect(try await h.store.availableRecords(accountScope: "test-account").count == 1)
     }
@@ -857,7 +857,7 @@ struct DownloadManagerTests {
             code: NSURLErrorNetworkConnectionLost, resumeData: Data("resume".utf8)))
         try await waitForDownload { clock.pending.count == 1 }
         #expect(h.manager.jobs.first?.status == .waitingNetwork)
-        #expect(clock.delays == [.seconds(1)])
+        #expect(clock.delays == [1])
         #expect(h.transport.started.count == 1)
         // A duplicate path callback must not skip the backoff.
         h.manager.setNetwork(h.manager.network)
@@ -885,7 +885,7 @@ struct DownloadManagerTests {
             }
         }
         try await waitForDownload { h.manager.jobs.first?.status == .failed }
-        #expect(clock.delays == [.seconds(1), .seconds(2), .seconds(4)])
+        #expect(clock.delays == [1, 2, 4])
         #expect(clock.pending.isEmpty)
         #expect(h.transport.started.count == 4)
         await h.manager.resume(try #require(h.manager.jobs.first?.id))
@@ -893,7 +893,7 @@ struct DownloadManagerTests {
         h.transport.continuation.yield(.failed(token: h.transport.started[4].token,
             domain: NSURLErrorDomain, code: NSURLErrorTimedOut, resumeData: nil))
         try await waitForDownload { clock.pending.count == 1 }
-        #expect(clock.delays.last == .seconds(1))
+        #expect(clock.delays.last == 1)
     }
 
     @Test func resolutionConnectivityFailureUsesTheSameRetryBudget() async throws {
@@ -936,7 +936,7 @@ struct DownloadManagerTests {
         }
         let status = h.manager.jobs.first?.status
         clock.advance()
-        try await Task.sleep(for: .milliseconds(30))
+        try await Task.sleep(nanoseconds: 30_000_000)
         #expect(h.transport.started.count == (action == "resume" ? 2 : 1))
         #expect(h.manager.jobs.first?.status == status)
         if action == "metered" {
@@ -1518,7 +1518,7 @@ struct DownloadManagerTests {
         let old = h.transport.started[0]
         h.manager.activate(accountScope: "different-account")
         try h.transport.finish(old)
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(nanoseconds: 40_000_000)
         #expect(h.manager.jobs.isEmpty)
         #expect(h.manager.offlineTracks.isEmpty)
         #expect(h.transport.cancelled.contains(old.token))
@@ -1539,7 +1539,7 @@ struct DownloadManagerTests {
         let id = try #require(h.manager.jobs.first?.id)
         await h.manager.cancel(id)
         gate.continuation?.resume()
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(nanoseconds: 40_000_000)
         #expect(h.transport.started.isEmpty)
         #expect(h.manager.jobs.isEmpty)
     }

@@ -88,3 +88,40 @@ public enum Platform {
     }
 }
 #endif
+
+/// A monotonic timestamp for measuring elapsed time — the iOS 15 stand-in for
+/// `ContinuousClock.Instant` and `Duration` (both iOS 16+). Values are only
+/// comparable within one boot session, which is all the call sites need.
+public struct MonotonicInstant: Sendable, Hashable, Comparable {
+    public let nanoseconds: UInt64
+
+    public init(nanoseconds: UInt64) {
+        self.nanoseconds = nanoseconds
+    }
+
+    public static var now: MonotonicInstant {
+        MonotonicInstant(nanoseconds: DispatchTime.now().uptimeNanoseconds)
+    }
+
+    public static func < (lhs: MonotonicInstant, rhs: MonotonicInstant) -> Bool {
+        lhs.nanoseconds < rhs.nanoseconds
+    }
+
+    /// Seconds elapsed between the two instants, in either direction.
+    public func seconds(to other: MonotonicInstant) -> Double {
+        Double(abs(to: other)) / 1_000_000_000
+    }
+
+    /// Milliseconds elapsed between the two instants, in either direction.
+    public func milliseconds(to other: MonotonicInstant) -> Double {
+        Double(abs(to: other)) / 1_000_000
+    }
+
+    public func advanced(bySeconds seconds: Double) -> MonotonicInstant {
+        MonotonicInstant(nanoseconds: nanoseconds &+ UInt64(max(0, seconds) * 1_000_000_000))
+    }
+
+    private func abs(to other: MonotonicInstant) -> UInt64 {
+        other.nanoseconds >= nanoseconds ? other.nanoseconds - nanoseconds : nanoseconds - other.nanoseconds
+    }
+}

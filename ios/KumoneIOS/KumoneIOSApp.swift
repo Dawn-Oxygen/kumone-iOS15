@@ -9,7 +9,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Siri / Shortcuts: keep the "播放歌单 <name>" phrases in step with the
         // account's playlists. The provider is compiled into this target from
         // Sources/KumoneLauncher/KumoneAppShortcuts.swift (see project.yml).
-        AppShortcutsRegistration.install(KumoneAppShortcuts.self)
+        // App Intents is iOS 16+; on iOS 15 the app just has no Siri phrases.
+        if #available(iOS 16.0, *) {
+            AppShortcutsRegistration.install(KumoneAppShortcuts.self)
+        }
         return true
     }
 

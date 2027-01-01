@@ -57,7 +57,7 @@ struct SearchSuggestionsTests {
 
     @Test func debouncesTypingIntoOneLookup() async throws {
         var asked: [String] = []
-        let model = SearchSuggestionsModel(debounce: .milliseconds(50)) { query in
+        let model = SearchSuggestionsModel(debounce: 0.05) { query in
             asked.append(query)
             return SearchSuggestions(keywords: [query + "!"])
         }
@@ -75,7 +75,7 @@ struct SearchSuggestionsTests {
 
     @Test func aBlankQueryClearsAtOnce() async throws {
         var calls = 0
-        let model = SearchSuggestionsModel(debounce: .zero) { query in
+        let model = SearchSuggestionsModel(debounce: 0) { query in
             calls += 1
             return SearchSuggestions(keywords: [query])
         }
@@ -97,7 +97,7 @@ struct SearchSuggestionsTests {
     @Test func aLateReplyForAnOlderQueryIsDropped() async throws {
         let gate = AsyncGate()
         var asked: [String] = []
-        let model = SearchSuggestionsModel(debounce: .zero) { query in
+        let model = SearchSuggestionsModel(debounce: 0) { query in
             asked.append(query)
             if query == "slow" { await gate.wait() }
             return SearchSuggestions(keywords: [query])
@@ -118,7 +118,7 @@ struct SearchSuggestionsTests {
 
     @Test func aFailedLookupShowsNothing() async throws {
         var fail = false
-        let model = SearchSuggestionsModel(debounce: .zero) { query in
+        let model = SearchSuggestionsModel(debounce: 0) { query in
             if fail { throw URLError(.notConnectedToInternet) }
             return SearchSuggestions(keywords: [query])
         }

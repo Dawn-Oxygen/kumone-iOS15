@@ -50,7 +50,7 @@ let testBundleFrameworkRPath: [LinkerSetting] = [
 let package = Package(
     name: "Kumone",
     defaultLocalization: "zh-Hans",
-    platforms: [.macOS("15.0"), .iOS("16.0")],
+    platforms: [.macOS("15.0"), .iOS("15.0")],
     products: [
         .executable(name: "Kumone", targets: ["KumoneLauncher"]),
         .library(name: "KumoneCore", targets: ["KumoneCore"]),
@@ -95,7 +95,7 @@ let package = Package(
             path: "Sources/KumoneObjC"
         ),
         // Lock-free parameter exchange between SwiftUI and the iOS real-time
-        // audio tap. C11 atomics back-deploy to iOS 16 without another package.
+        // audio tap. C11 atomics work on iOS 15 with no extra package.
         .target(
             name: "KumoneAudioDSP",
             path: "Sources/KumoneAudioDSP",

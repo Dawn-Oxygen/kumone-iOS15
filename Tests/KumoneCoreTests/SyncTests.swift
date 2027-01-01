@@ -553,7 +553,7 @@ struct SyncTests {
         await service.start()
         settings.showLyricsTranslation.toggle()
         await service.setForeground(false)
-        try await Task.sleep(for: .milliseconds(750))
+        try await Task.sleep(nanoseconds: 750_000_000)
         #expect(defaults.data(forKey: "sync.preferences") == nil)
         #expect(defaults.object(forKey: "sync.counter") == nil)
     }

@@ -10,7 +10,7 @@ private func queueTrack(_ id: Int, seconds: Double = 3) throws -> Track {
 private func waitForPrefetch(_ predicate: () async throws -> Bool) async throws {
     for _ in 0..<600 {
         if try await predicate() { return }
-        try await Task.sleep(for: .milliseconds(5))
+        try await Task.sleep(nanoseconds: 5_000_000)
     }
     struct Timeout: Error {}
     Issue.record("Prefetch did not reach the expected state")
@@ -140,7 +140,7 @@ struct QueuePrefetchTests {
 
         // The same window again is a no-op.
         prefetcher.update(try request([1, 2, 3]))
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(nanoseconds: 50_000_000)
         #expect(log.resolved == [2, 3])
     }
 
@@ -172,7 +172,7 @@ struct QueuePrefetchTests {
 
         prefetcher.update(try request([1, 2, 3]))
         try await waitForPrefetch { prefetcher.completedTrackIDs == [2] }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(nanoseconds: 50_000_000)
 
         #expect(log.resolved == [2, 3])
         #expect(try await cache.entry(for: 3, requestedQuality: "exhigh", allowsUnblock: false) == nil)
@@ -187,7 +187,7 @@ struct QueuePrefetchTests {
 
         prefetcher.update(try request([1, 2, 3]))
         try await waitForPrefetch { log.resolved == [2, 3] }
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(nanoseconds: 50_000_000)
 
         #expect(prefetcher.completedTrackIDs.isEmpty)
         #expect(try await cache.usage() == .zero)
@@ -202,7 +202,7 @@ struct QueuePrefetchTests {
         prefetcher.update(try request([1, 2]))
         try await waitForPrefetch { log.resolved == [2] }
         prefetcher.update(nil)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Task.sleep(nanoseconds: 300_000_000)
 
         #expect(prefetcher.completedTrackIDs.isEmpty)
         #expect(log.kept.isEmpty)

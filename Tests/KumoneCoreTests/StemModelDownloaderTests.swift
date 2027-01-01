@@ -91,12 +91,12 @@ private func spec(named name: String, payload: Data) -> StemModelSpec {
 /// long time for a turn. It is only ever paid on an actual failure.
 @MainActor
 private func eventually(
-    timeout: Duration = .seconds(60), _ condition: @MainActor () -> Bool
+    timeout: TimeInterval = 60, _ condition: @MainActor () -> Bool
 ) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
+    let deadline = MonotonicInstant.now.advanced(bySeconds: timeout)
+    while MonotonicInstant.now < deadline {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(nanoseconds: 10_000_000)
     }
     return condition()
 }
@@ -307,7 +307,7 @@ struct StemModelDownloaderStateTests {
 
         #expect(downloader.state(for: model) == .notInstalled)
         // And it stays that way — a cancelled transfer must not land later.
-        try? await Task.sleep(for: .milliseconds(200))
+        try? await Task.sleep(nanoseconds: 200_000_000)
         #expect(downloader.state(for: model) == .notInstalled)
         #expect(
             !FileManager.default.fileExists(
@@ -339,7 +339,7 @@ struct StemModelDownloaderStateTests {
         // The second download reaches the server; give the first, cancelled
         // task time to hit its catch and try to finish.
         #expect(await eventually { StemStubProtocol.requestCount >= 1 })
-        try? await Task.sleep(for: .milliseconds(300))
+        try? await Task.sleep(nanoseconds: 300_000_000)
         #expect(downloader.state(for: model).isBusy,
                 "stale task overwrote the row: \(downloader.state(for: model))")
 

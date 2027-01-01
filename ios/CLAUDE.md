@@ -1,6 +1,6 @@
 # Project Overview
 
-Kumone's iOS/iPadOS app (iOS 16+) is written in **UIKit** — there is no
+Kumone's iOS/iPadOS app (iOS 15+) is written in **UIKit** — there is no
 SwiftUI anywhere in the project. The app target is a thin `UIApplicationDelegate`
 + `UIWindowSceneDelegate`; all UI and logic live in the shared `KumoneCore`
 package at the repository root (`Sources/Kumone`), which also backs the AppKit

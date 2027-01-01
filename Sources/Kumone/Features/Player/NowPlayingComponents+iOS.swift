@@ -519,7 +519,7 @@ final class NowPlayingSoundEffectsButton: UIButton {
             widthAnchor.constraint(equalToConstant: diameter),
             heightAnchor.constraint(equalToConstant: diameter),
         ])
-        menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+        menu = UIMenu(children: [UIDeferredMenuElement.uncacheable { [weak self] completion in
             completion(self?.menuElements() ?? [])
         }])
         if #available(iOS 16.0, *) { preferredMenuElementOrder = .fixed }

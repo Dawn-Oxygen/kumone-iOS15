@@ -42,7 +42,7 @@ struct AccountIsolationTests {
         try liveClient.clearAuthCookies()
         let logout = Task { try await MusicAPI.logout(detachedCookies: cookies, using: logoutClient) }
         for _ in 0..<200 where DeferredAPIProtocol.state.get("/eapi/logout") == nil {
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(nanoseconds: 5_000_000)
         }
         let pending = try #require(DeferredAPIProtocol.state.get("/eapi/logout"))
         let usesOldSession = pending.request.value(forHTTPHeaderField: "Cookie")?.contains("MUSIC_U=synthetic-old") == true
@@ -79,7 +79,7 @@ struct AccountIsolationTests {
         client.setCookies(["MUSIC_U": "synthetic-before"])
         let before = client.authenticationFingerprint
         let refreshing = Task { try await client.eapi("/login/token/refresh") }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let reply = try #require(DeferredAPIProtocol.state.get())
         reply.finish(token: "synthetic-rejected", code: 301)
         _ = try await refreshing.value
@@ -94,7 +94,7 @@ struct AccountIsolationTests {
         configuration.protocolClasses = [DeferredAPIProtocol.self]
         let client = MusicClient(cookieDirectory: root, configuration: configuration)
         let request = Task { try await client.eapi("/test-only") }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let pending = try #require(DeferredAPIProtocol.state.get())
         client.setCookies(["MUSIC_U": "synthetic-session-a"])
         if carriesSession {
@@ -119,7 +119,7 @@ struct AccountIsolationTests {
         let client = MusicClient(cookieDirectory: root, configuration: configuration)
         client.setCookies(["MUSIC_U": "synthetic-session-a"])
         let request = Task { try await client.eapi(path) }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let pending = try #require(DeferredAPIProtocol.state.get())
         try client.clearAuthCookies()
         if switchAccount { client.setCookies(["MUSIC_U": "synthetic-session-b"]) }
@@ -144,10 +144,10 @@ struct AccountIsolationTests {
         let snapshot = AccountSnapshotStorage(url: root.appendingPathComponent("account.json"))
         try snapshot.save(.init(authenticationFingerprint: binding, profile: profile, likedTrackIDs: [42], playlists: [], savedAt: Date()))
         let older = Task { try await client.eapi("/test-only") }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get("/eapi/test-only") == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get("/eapi/test-only") == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let oldReply = try #require(DeferredAPIProtocol.state.get("/eapi/test-only"))
         let refresh = Task { try await client.eapi("/login/token/refresh") }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get("/eapi/login/token/refresh")?.request.url?.path != "/eapi/login/token/refresh" { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get("/eapi/login/token/refresh")?.request.url?.path != "/eapi/login/token/refresh" { try await Task.sleep(nanoseconds: 5_000_000) }
         let renewed = try #require(DeferredAPIProtocol.state.get("/eapi/login/token/refresh"))
         #expect(renewed.request.value(forHTTPHeaderField: "Cookie")?.contains("__kumone_session_binding") == false)
         renewed.finish(token: "synthetic-renewed")
@@ -162,7 +162,7 @@ struct AccountIsolationTests {
         #expect(reopened.authenticationFingerprint == binding)
         #expect(snapshot.load(fingerprint: reopened.authenticationFingerprint)?.profile.userId == 1)
         let afterRestart = Task { try await reopened.eapi("/test-only") }
-        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredAPIProtocol.state.get() == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         let restartedRequest = try #require(DeferredAPIProtocol.state.get())
         #expect(restartedRequest.request.value(forHTTPHeaderField: "Cookie")?.contains("__kumone_session_binding") == false)
         restartedRequest.finish(token: "synthetic-renewed")

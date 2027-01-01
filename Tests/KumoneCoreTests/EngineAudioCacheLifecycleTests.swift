@@ -346,7 +346,7 @@ private actor LifecycleGate {
         cache.setFilesInUse([part])
         engine.startStreaming(from: server.url, formatHint: "aac", writingTo: part, on: .a)
         engine.play(deck: .a, from: 0)
-        let timeout = Task { try await Task.sleep(for: .seconds(30)); completed.cancel() }
+        let timeout = Task { try await Task.sleep(nanoseconds: 30_000_000_000); completed.cancel() }
         defer { timeout.cancel() }
         #expect(await completed.value, "the stream mirror should complete")
 

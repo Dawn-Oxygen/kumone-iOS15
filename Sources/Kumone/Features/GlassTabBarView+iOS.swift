@@ -1,7 +1,7 @@
 #if os(iOS)
 import UIKit
 
-/// Floating tab bar for iOS 16–25 (no system Liquid Glass), modelled on
+/// Floating tab bar for iOS 15–25 (no system Liquid Glass), modelled on
 /// Telegram's `TabBarComponent`:
 ///   • a full-height material capsule (56pt content + 4pt inset = 64pt),
 ///     12pt from the screen edges;

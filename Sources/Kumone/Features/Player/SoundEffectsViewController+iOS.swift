@@ -135,7 +135,13 @@ private final class PresetCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body).applying(UIImage.SymbolConfiguration(hierarchicalColor: .secondaryLabel))
+        if #available(iOS 17.0, *) {
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+                .applying(UIImage.SymbolConfiguration(hierarchicalColor: .secondaryLabel))
+        } else {
+            icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+                .applying(UIImage.SymbolConfiguration(paletteColors: [.secondaryLabel]))
+        }
         icon.contentMode = .center
         name.font = .preferredFont(forTextStyle: .body)
         name.adjustsFontForContentSizeCategory = true

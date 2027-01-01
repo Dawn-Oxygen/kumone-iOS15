@@ -9,9 +9,9 @@ import Testing
 struct SettingsWindowTests {
     private func settle(_ window: NSWindow) async {
         window.contentView?.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(nanoseconds: 50_000_000)
         window.contentView?.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(50))
+        try? await Task.sleep(nanoseconds: 50_000_000)
     }
 
     private func makeToggleableSection(height: CGFloat = 100) -> (section: FormSection, row: FormRow) {

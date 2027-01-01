@@ -18,13 +18,12 @@ struct EngineMainThreadTests {
     static let stall: TimeInterval = 3
     /// The hand-off budget is 250 ms; anything under this did not wait for
     /// the stall, with plenty of room for a loaded CI machine.
-    static let promptly: Duration = .milliseconds(1_500)
+    static let promptly: TimeInterval = 1.5
 
-    private func timed<T>(_ body: () throws -> T) rethrows -> (T, Duration) {
-        let clock = ContinuousClock()
-        let start = clock.now
+    private func timed<T>(_ body: () throws -> T) rethrows -> (T, TimeInterval) {
+        let start = MonotonicInstant.now
         let value = try body()
-        return (value, clock.now - start)
+        return (value, start.seconds(to: .now))
     }
 
     private func preparedEngine() throws -> PlaybackEngine {
@@ -89,10 +88,10 @@ struct EngineMainThreadTests {
         #expect(engine.queueIsStalledForTesting)
         // …and nobody after it waits again until the queue has caught up.
         let (position, secondRead) = timed { engine.position(of: .a) }
-        #expect(secondRead < .milliseconds(100))
+        #expect(secondRead < 0.1)
         #expect(position == 0)
         let (_, gainsRead) = timed { engine.deckGains() }
-        #expect(gainsRead < .milliseconds(100))
+        #expect(gainsRead < 0.1)
 
         gate.signal()
         _ = engine.hasPendingTransition  // drain the queue
@@ -109,12 +108,12 @@ struct EngineMainThreadTests {
         #expect(startedRead < Self.promptly)
         #expect(!started)
         let (pulled, pullTime) = timed { engine.startHandOverNow() }
-        #expect(pullTime < .milliseconds(100))
+        #expect(pullTime < 0.1)
         #expect(!pulled)
         let (_, sinkTime) = timed { engine.setOutputSampleSink { _ in } }
-        #expect(sinkTime < .milliseconds(100))
+        #expect(sinkTime < 0.1)
         let (_, volumeTime) = timed { engine.outputVolume = 0.5; _ = engine.outputVolume }
-        #expect(volumeTime < .milliseconds(100))
+        #expect(volumeTime < 0.1)
         #expect(engine.outputVolume == 0.5)
 
         gate.signal()
@@ -183,18 +182,17 @@ struct EngineQueueHandoffTests {
         // Timed on the main thread around the call itself: the hop there and
         // back can take seconds when the suite is busy, and is not the wait
         // this test is about.
-        let (answer, waited) = await Self.onMain { () -> (Bool, Duration) in
-            let clock = ContinuousClock()
-            let start = clock.now
+        let (answer, waited) = await Self.onMain { () -> (Bool, TimeInterval) in
+            let start = MonotonicInstant.now
             let answer = handoff.ask(fallback: false, { true }, then: { value in
                 // The part that stops a player node and waits for rendering;
                 // held until the test signals (timeout: a safety valve).
                 _ = gate.wait(timeout: .now() + 120)
                 if value { acted.bump() }
             })
-            return (answer, clock.now - start)
+            return (answer, start.seconds(to: .now))
         }
-        #expect(waited < .milliseconds(1_500))
+        #expect(waited < Self.promptly)
         #expect(answer)
         #expect(!handoff.isStalled)
         gate.signal()

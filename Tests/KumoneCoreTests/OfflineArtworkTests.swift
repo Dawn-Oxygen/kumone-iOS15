@@ -192,7 +192,7 @@ struct OfflineArtworkTests {
             finished = true
             return image
         }
-        for _ in 0..<200 where HeldArtworkProtocol.state.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where HeldArtworkProtocol.state.count == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(HeldArtworkProtocol.state.count == 1)
         #expect(previews.count == 1)
         #expect(!finished)
@@ -200,7 +200,7 @@ struct OfflineArtworkTests {
 
         // A second view joining the same request gets its own immediate preview.
         let second = Task { await cache.image(for: url) { previews.append($0) } }
-        for _ in 0..<200 where previews.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where previews.count < 2 { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(previews.count == 2)
         #expect(HeldArtworkProtocol.state.count == 1)
         #expect(!finished)
@@ -228,7 +228,7 @@ struct OfflineArtworkTests {
             guard !Task.isCancelled, let image else { return }
             state.finish(image, for: url)
         }
-        for _ in 0..<200 where HeldArtworkProtocol.state.count == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where HeldArtworkProtocol.state.count == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(state.image(for: url) != nil)
         request.cancel()
         state = CachedImageState(url: nextURL)

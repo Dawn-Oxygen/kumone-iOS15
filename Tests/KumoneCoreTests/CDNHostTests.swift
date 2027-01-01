@@ -141,7 +141,7 @@ struct CDNHostTests {
                                 allowsUnblock: false, pendingDownloadTrackIDs: []))
         for _ in 0..<600 {
             if prefetcher.completedTrackIDs == [2, 3] { break }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(nanoseconds: 5_000_000)
         }
         #expect(prefetcher.completedTrackIDs == [2, 3])
         #expect(requests.map(\.url) == [dead, twin, twin])

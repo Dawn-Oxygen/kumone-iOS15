@@ -241,9 +241,17 @@ final class SearchViewController: UIViewController, UICollectionViewDelegate, UI
             setClipboardLink(false)
             return
         }
-        pasteboard.detectPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]) { [weak self] result in
-            let found = (try? result.get())?.contains(\UIPasteboard.DetectedValues.probableWebURL) ?? false
-            DispatchQueue.main.async { self?.setClipboardLink(found) }
+        if #available(iOS 16.0, *) {
+            pasteboard.detectPatterns(for: [\UIPasteboard.DetectedValues.probableWebURL]) { [weak self] result in
+                let found = (try? result.get())?.contains(\UIPasteboard.DetectedValues.probableWebURL) ?? false
+                DispatchQueue.main.async { self?.setClipboardLink(found) }
+            }
+        } else if let string = pasteboard.string {
+            // iOS 15 has no pattern detection; reuse the link opener's own
+            // heuristic so the entry row behaves the same.
+            DispatchQueue.main.async { self?.setClipboardLink(MusicLinkOpener.containsLink(string)) }
+        } else {
+            setClipboardLink(false)
         }
     }
 

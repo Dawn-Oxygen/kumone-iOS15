@@ -11,7 +11,7 @@ private actor AudioValidationGate {
     func waitUntilEntered() async throws {
         for _ in 0..<200 {
             if entered { return }
-            try await Task.sleep(for: .milliseconds(5))
+            try await Task.sleep(nanoseconds: 5_000_000)
         }
         #expect(entered)
     }

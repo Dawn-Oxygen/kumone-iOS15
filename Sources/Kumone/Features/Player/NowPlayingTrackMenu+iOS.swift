@@ -18,7 +18,7 @@ enum NowPlayingTrackMenu {
         button.showsMenuAsPrimaryAction = true
         button.accessibilityLabel = String(localized: "更多操作")
         button.accessibilityIdentifier = "immersiveMoreMenu"
-        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak button] completion in
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncacheable { [weak button] completion in
             guard let track = PlayerService.shared.currentTrack else { completion([]); return }
             completion(elements(for: track, from: button, onAirPlay: onAirPlay))
         }])

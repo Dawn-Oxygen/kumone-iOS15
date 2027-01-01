@@ -12,6 +12,7 @@ import Foundation
 /// target; the intents themselves are merged in from this library. So the
 /// library cannot name the provider, and the app hands it over at launch.
 @MainActor
+@available(iOS 16.0, macOS 13.0, *)
 public enum AppShortcutsRegistration {
     private static var observer: AnyCancellable?
 

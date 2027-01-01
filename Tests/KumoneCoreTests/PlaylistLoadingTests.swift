@@ -179,7 +179,7 @@ import Testing
             throw URLError(.timedOut)
         })
         let request = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered && model.tracks.map(\.id) == [1, 2, 3] && !model.isLoading)
         gate.open()
         await request.value
@@ -220,7 +220,7 @@ import Testing
                 return .init(songs: try response(ids: chunk, loaded: chunk).playlist.tracks, privileges: [])
             })
         let request = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         await model.remove(first.playlist.tracks[0])
         gate.open()
         await request.value
@@ -239,7 +239,7 @@ import Testing
             return old
         })
         let request = Task { await background.load(background: true) }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         let opened = PlaylistContent(playlistID: 1, snapshots: store, accountScope: { "a" }, detailLoader: { _ in new })
         await opened.load()
         gate.open()
@@ -260,7 +260,7 @@ import Testing
                 return .init(songs: try response(ids: chunk, loaded: chunk).playlist.tracks, privileges: [])
             })
         let request = Task { await phone.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         let carPlay = PlaylistContent(playlistID: 1, snapshots: store, accountScope: { "a" },
             detailLoader: { _ in second })
@@ -288,7 +288,7 @@ import Testing
                 return .init(songs: try response(ids: chunk, loaded: chunk).playlist.tracks, privileges: [])
             })
         let request = Task { await phone.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         let carPlay = PlaylistContent(playlistID: 1, snapshots: store, accountScope: { "a" },
             detailLoader: { _ in second })
@@ -312,7 +312,7 @@ import Testing
             return data
         })
         let request = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         scope = "b"
         await model.load(allowNetwork: false)
         gate.open()
@@ -333,7 +333,7 @@ import Testing
             return data
         })
         let oldRequest = Task { await old.load(background: true) }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         oldRequest.cancel()
         let replacement = PlaylistContent(playlistID: 1, snapshots: store, accountScope: { "a" }, detailLoader: { _ in data })
         await replacement.load(background: true)
@@ -373,7 +373,7 @@ import Testing
             return .init(songs: [third], privileges: [])
         })
         let loading = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered && !model.canDownloadAll)
         await model.remove(data.playlist.tracks[0])
         gate.open()
@@ -395,7 +395,7 @@ import Testing
         })
         await model.load()
         let reload = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         await model.remove(data.playlist.tracks[0])
         gate.open()
@@ -419,7 +419,7 @@ import Testing
             return new
         })
         let first = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         await model.load()
         gate.open()
@@ -457,7 +457,7 @@ import Testing
                 return .init(songs: try response(ids: chunk, loaded: chunk).playlist.tracks, privileges: [])
             })
         let request = Task { await model.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         await model.replaceRecommendation(first.playlist.tracks[0], with: replacement)?.value
         gate.open()
@@ -536,7 +536,7 @@ import Testing
             return original
         })
         let request = Task { await refreshing.load() }
-        for _ in 0..<200 where !gate.entered { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where !gate.entered { try await Task.sleep(nanoseconds: 5_000_000) }
         #expect(gate.entered)
         await opened.replaceRecommendation(original.playlist.tracks[0], with: replacement)?.value
         gate.open()

@@ -28,7 +28,7 @@ struct ImageCacheClearTests {
     private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a5XkAAAAASUVORK5CYII=")!
 
     private func pendingRequest() async throws -> DeferredImageProtocol {
-        for _ in 0..<200 where DeferredImageProtocol.state.get() == nil { try await Task.sleep(for: .milliseconds(5)) }
+        for _ in 0..<200 where DeferredImageProtocol.state.get() == nil { try await Task.sleep(nanoseconds: 5_000_000) }
         return try #require(DeferredImageProtocol.state.get())
     }
 

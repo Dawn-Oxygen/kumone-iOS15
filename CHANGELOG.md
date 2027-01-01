@@ -7,6 +7,18 @@
 `---` 分隔，随后是完整的**中文**部分（`### 新增` / `### 修复` / `### 改进`）。英文块与中文块
 的条目一一对应、顺序一致。（0.3.19 起采用此双语分块格式；更早的版本沿用旧的中英交替格式。）
 
+## 0.5.0 - 2027-01-01
+
+### Added
+
+- **iOS 15 support**: the minimum iOS version is lowered from 16 to 15 (iPhone 6s and later). `Duration`/`ContinuousClock` timing code moved to a monotonic `MonotonicInstant`, `Task.sleep(for:)` to `Task.sleep(nanoseconds:)`, Now Playing binds via `MPNowPlayingSession` only on iOS 16+ (shared centers on iOS 15), clipboard URL detection falls back to a local heuristic on iOS 15, the iOS 17-only symbol `hierarchicalColor` gains a palette fallback, and App Intents declarations are availability-gated — Siri phrases require iOS 16+ and are simply absent on iOS 15. macOS behavior is unchanged.
+
+---
+
+### 新增
+
+- **iOS 15 支持**：最低系统要求从 iOS 16 降到 iOS 15（iPhone 6s 及之后机型均可安装）。计时代码从 `Duration`/`ContinuousClock` 迁移到单调的 `MonotonicInstant`，`Task.sleep(for:)` 改为 `Task.sleep(nanoseconds:)`；Now Playing 仅在 iOS 16+ 通过 `MPNowPlayingSession` 绑定（iOS 15 走系统共享中心）；iOS 15 的剪贴板链接识别回退为本地启发式判断；iOS 17 独占的 `hierarchicalColor` 符号配置补了 palette 回退；App Intents 声明加可用性门控——Siri 短语需要 iOS 16+，在 iOS 15 上不出现。macOS 行为不变。
+
 ## 0.4.2 - 2026-12-12
 
 ### Fixed

@@ -17,9 +17,9 @@ private final class HeldQueueAcquisition<Value> {
     }
 
     func waitForRequests(_ count: Int) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-        while requests < count, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
+        let deadline = MonotonicInstant.now.advanced(bySeconds: 3)
+        while requests < count, MonotonicInstant.now < deadline {
+            try await Task.sleep(nanoseconds: 1_000_000)
         }
         try #require(requests == count)
     }
