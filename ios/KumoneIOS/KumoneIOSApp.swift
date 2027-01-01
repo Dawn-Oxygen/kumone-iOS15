@@ -5,6 +5,7 @@ import UIKit
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        CrashDiagnostics.install()
         adoptStaleWindowScenes()
         // Siri / Shortcuts: keep the "播放歌单 <name>" phrases in step with the
         // account's playlists. The provider is compiled into this target from
@@ -81,8 +82,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
     }
 
+    private var didCheckCrashReport = false
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         root?.sceneDidBecomeActive()
+        if !didCheckCrashReport, let root {
+            didCheckCrashReport = true
+            CrashDiagnostics.checkOnLaunch(presenter: root)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
