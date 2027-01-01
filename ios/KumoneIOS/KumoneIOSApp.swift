@@ -274,7 +274,7 @@ enum NilConfigGuard {
             let isVoid = String(cString: retType) == "v"
             free(retType)
             guard isVoid else { continue }
-            let argType = method_copyArgumentType(m, 2)
+            guard let argType = method_copyArgumentType(m, 2) else { continue }
             let firstChar = String(cString: argType).first
             free(argType)
             guard firstChar == "@" || firstChar == "#" else { continue }
