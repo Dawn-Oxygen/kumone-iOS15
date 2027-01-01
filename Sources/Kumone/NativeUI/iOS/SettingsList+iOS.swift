@@ -142,6 +142,7 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
         tableView.register(SettingsMenuButtonCell.self, forCellReuseIdentifier: "menuButton")
         view.addSubview(tableView)
         adoptContentScrollView(tableView)
+        CrashTrace.record("\(type(of: self)) viewDidLoad")
         applyRows()
     }
 
@@ -199,6 +200,7 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
         // the rows whose displayed content changed, so a slider tick or a
         // toggle keeps its cell and animation.
         if structureChanged || view.window == nil {
+            CrashTrace.record("\(type(of: self)) reloadData sections=\(sections.count)")
             tableView.reloadData()
             return
         }
@@ -233,7 +235,11 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        guard let row = row(at: indexPath) else { return UITableViewCell(style: .default, reuseIdentifier: nil) }
+        guard let row = row(at: indexPath) else {
+            CrashTrace.record("cellForRow nil row \(indexPath)")
+            return UITableViewCell(style: .default, reuseIdentifier: nil)
+        }
+        CrashTrace.record("cellForRow \(indexPath) id=\(row.id) kind=\(kindTag(row.kind)) menu=\(row.menu != nil)")
         let cell: UITableViewCell
         if row.menu != nil {
             let c = tableView.dequeueReusableCell(withIdentifier: "menuButton", for: indexPath) as! SettingsMenuButtonCell
@@ -266,12 +272,26 @@ class SettingsListController: UIViewController, UITableViewDataSource, UITableVi
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
         guard sections.indices.contains(section) else { return nil }
+        CrashTrace.record("header section \(section) \(sections[section].id)")
         return sections[section].header
     }
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard sections.indices.contains(section) else { return nil }
+        CrashTrace.record("footer section \(section) \(sections[section].id)")
         return sections[section].footer
+    }
+
+    private func kindTag(_ kind: SettingsRow.Kind) -> String {
+        switch kind {
+        case .toggle: return "toggle"
+        case .menu: return "menu"
+        case .navigation: return "navigation"
+        case .button: return "button"
+        case .value: return "value"
+        case .caption: return "caption"
+        case .custom(let key, _, _): return "custom(\(key))"
+        }
     }
 
     func tableView(_ tableView: UITableView, canMoveRowAt indexPath: IndexPath) -> Bool {

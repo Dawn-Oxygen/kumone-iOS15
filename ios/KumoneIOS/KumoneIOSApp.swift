@@ -5,6 +5,7 @@ import UIKit
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        CrashDiagnostics.install()
         adoptStaleWindowScenes()
         // Siri / Shortcuts: keep the "播放歌单 <name>" phrases in step with the
         // account's playlists. The provider is compiled into this target from
@@ -81,8 +82,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
     }
 
+    private var didCheckCrashReport = false
+
     func sceneDidBecomeActive(_ scene: UIScene) {
         root?.sceneDidBecomeActive()
+        if !didCheckCrashReport, let root {
+            didCheckCrashReport = true
+            CrashDiagnostics.checkOnLaunch(presenter: root)
+        }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
@@ -119,5 +126,110 @@ extension CarPlaySceneDelegate {
         didDisconnect interfaceController: CPInterfaceController
     ) {
         CarPlayConnector.shared.didDisconnect()
+    }
+}
+
+// MARK: - Temporary iOS 15 crash diagnostics (diagnostic build only)
+
+import Darwin
+
+nonisolated(unsafe) private var crashReportPath: UnsafeMutablePointer<CChar>?
+
+private func crashSignalHandler(_ sig: Int32) {
+    if let path = crashReportPath {
+        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0o644)
+        if fd >= 0 {
+            digitsSignalWrite: do {
+                var digits = [CChar](repeating: 0, count: 32)
+                var value = Int(sig)
+                var pos = 15
+                digits[pos] = 10
+                while value > 0 {
+                    digits[pos - 1] = CChar(48 + value % 10)
+                    pos -= 1
+                    value /= 10
+                }
+                let prefix = "[Signal] "
+                prefix.withCString { p in _ = Darwin.write(fd, p, Int(strlen(p))) }
+                digits.withUnsafeBufferPointer { buf in
+                    if let base = buf.baseAddress {
+                        _ = Darwin.write(fd, base + pos, 16 - pos)
+                    }
+                }
+            }
+            var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+            let count = backtrace(&frames, 64)
+            backtrace_symbols_fd(&frames, Int32(count), fd)
+            _ = Darwin.write(fd, ")\n", 2)
+            close(fd)
+        }
+    }
+    signal(sig, SIG_DFL)
+    raise(sig)
+}
+
+private func writeCrashTextSync(_ text: String) {
+    guard let path = crashReportPath else { return }
+    let fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0o644)
+    guard fd >= 0 else { return }
+    text.withCString { ptr in
+        let len = Int(strlen(ptr))
+        var written = 0
+        while written < len {
+            let n = Darwin.write(fd, ptr + written, len - written)
+            if n <= 0 { break }
+            written += n
+        }
+    }
+    close(fd)
+}
+
+enum CrashDiagnostics {
+    static func install() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let url = (docs ?? URL(fileURLWithPath: NSTemporaryDirectory())).appendingPathComponent("last-crash.txt")
+        crashReportPath = strdup(url.path)
+
+        NSSetUncaughtExceptionHandler { exception in
+            let trace = exception.callStackSymbols.isEmpty
+                ? Thread.callStackSymbols.joined(separator: "\n")
+                : exception.callStackSymbols.joined(separator: "\n")
+            let userInfo = exception.userInfo ?? [:]
+            let text = "[NSException]\nname: \(exception.name.rawValue)\nreason: \(exception.reason ?? "(none)")\n\ncallStackSymbols:\n\(trace)\nuserInfo: \(userInfo)\n\nrecentRows:\n\(CrashTrace.snapshot())\n"
+            writeCrashTextSync(text)
+        }
+        for sig in [SIGABRT, SIGSEGV, SIGBUS, SIGTRAP, SIGILL, SIGFPE] {
+            signal(sig, crashSignalHandler)
+        }
+    }
+
+    static func checkOnLaunch(presenter: UIViewController) {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        let dir = docs ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        let url = dir.appendingPathComponent("last-crash.txt")
+        guard let data = try? Data(contentsOf: url), data.count > 0,
+              let text = String(data: data, encoding: .utf8) else { return }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            var top = presenter
+            while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+            let preview = String(text.prefix(1600))
+            let alert = UIAlertController(title: "上次崩溃日志", message: preview, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "复制完整日志", style: .default) { _ in
+                UIPasteboard.general.string = text
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    let done = UIAlertController(title: "已复制", message: "崩溃日志已复制到剪贴板，请粘贴发给我。", preferredStyle: .alert)
+                    done.addAction(UIAlertAction(title: "好", style: .default))
+                    var host = presenter
+                    while let next = host.presentedViewController, !next.isBeingDismissed { host = next }
+                    host.present(done, animated: true)
+                }
+            })
+            alert.addAction(UIAlertAction(title: "关闭并删除", style: .cancel) { _ in
+                try? FileManager.default.removeItem(at: url)
+            })
+            top.present(alert, animated: true)
+        }
     }
 }
