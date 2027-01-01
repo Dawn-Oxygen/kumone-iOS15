@@ -18,7 +18,10 @@ let package = Package(
         .target(
             name: "KumoneIOSFeature",
             dependencies: [
-                .product(name: "KumoneCore", package: "kumone"),
+                // No `package:` argument: local path-package identity follows
+                // the checkout directory name, which differs between the
+                // upstream repo ("kumone") and this fork ("kumone-iOS15").
+                .product(name: "KumoneCore"),
             ],
             path: "Sources/KumoneIOSFeature"
         ),
