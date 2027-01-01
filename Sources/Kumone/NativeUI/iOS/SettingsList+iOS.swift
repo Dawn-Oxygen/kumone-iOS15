@@ -529,14 +529,48 @@ final class SettingsToggleCell: SettingsPlainCell {
 
 /// A row whose trailing button opens a menu of options (a SwiftUI `Picker`
 /// in a Form: the selected value with up/down chevrons).
+/// Built with manual labels and a clear `UIButton(type: .custom)` — no
+/// `UIButton.Configuration` / `configurationUpdateHandler`, which on iOS 15
+/// create a `_UISystemBackgroundView` that asserts `configuration != nil`
+/// during layout when scrolling.
 final class SettingsMenuCell: SettingsPlainCell {
-    private let button = UIButton(type: .system)
+    private let button = UIButton(type: .custom)
+    private let menuValueLabel = UILabel()
+    private let chevronView = UIImageView()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         button.showsMenuAsPrimaryAction = true
-        button.contentHorizontalAlignment = .trailing
-        button.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        menuValueLabel.font = .preferredFont(forTextStyle: .body)
+        menuValueLabel.textColor = .secondaryLabel
+        menuValueLabel.adjustsFontForContentSizeCategory = true
+        menuValueLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        chevronView.image = UIImage(systemName: "chevron.up.chevron.down",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        chevronView.tintColor = .secondaryLabel
+        chevronView.setContentHuggingPriority(.required, for: .horizontal)
+        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let trailing = UIStackView(arrangedSubviews: [menuValueLabel, chevronView])
+        trailing.axis = .horizontal
+        trailing.spacing = 5
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(trailing)
+        let guide = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            trailing.trailingAnchor.constraint(equalTo: guide.trailingAnchor),
+            trailing.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            menuValueLabel.widthAnchor.constraint(lessThanOrEqualTo: contentView.widthAnchor, multiplier: 0.45),
+        ])
+        // A clear full-row button presents the menu; it carries no
+        // configuration, so UIKit never allocates a _UISystemBackgroundView.
+        button.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: contentView.topAnchor),
+            button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
     }
 
     @available(*, unavailable)
@@ -545,26 +579,29 @@ final class SettingsMenuCell: SettingsPlainCell {
     override func configure(_ row: SettingsRow) {
         guard case .menu(let value, let options) = row.kind else { return }
         super.configure(row)
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = value
-        configuration.image = UIImage(systemName: "chevron.up.chevron.down",
-                                      withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
-        configuration.imagePlacement = .trailing
-        configuration.imagePadding = 5
-        configuration.baseForegroundColor = .secondaryLabel
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 0)
-        configuration.titleLineBreakMode = .byTruncatingTail
-        button.configuration = configuration
+        menuValueLabel.text = value
         button.isEnabled = row.isEnabled
         button.menu = UIMenu(children: options.map { option in
             UIAction(title: option.title, state: option.isSelected ? .on : .off) { _ in option.action() }
         })
         button.accessibilityLabel = row.title
         button.accessibilityValue = value
-        let fitting = button.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44))
-        let limit = max(120, (bounds.width > 0 ? bounds.width : 320) * 0.6)
-        button.frame.size = CGSize(width: min(fitting.width, limit), height: max(fitting.height, 32))
-        setAccessoryView(button)
+        contentView.bringSubviewToFront(button)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        contentView.bringSubviewToFront(button)
+    }
+
+    override var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
+    override var accessibilityElements: [Any]? {
+        get { [button] }
+        set {}
     }
 }
 
@@ -576,14 +613,17 @@ final class SettingsMenuButtonCell: SettingsPlainCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         button.showsMenuAsPrimaryAction = true
-        button.configurationUpdateHandler = { [weak self] button in
-            self?.isHighlighted = button.isHighlighted || button.isSelected
-        }
+        button.addTarget(self, action: #selector(pressDown), for: .touchDown)
+        button.addTarget(self, action: #selector(pressUp), for: .touchUpInside)
+        button.addTarget(self, action: #selector(pressUp), for: .touchDragExit)
         contentView.addPinnedSubview(button)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func pressDown() { isHighlighted = true }
+    @objc private func pressUp() { isHighlighted = false }
 
     override func configure(_ row: SettingsRow) {
         super.configure(row)
