@@ -136,6 +136,7 @@ final class SearchSuggestionsViewController: UIViewController, UICollectionViewD
             if case .category(let category) = self?.dataSource.sectionIdentifier(for: indexPath.section) {
                 content.text = Self.title(of: category)
             }
+            header.backgroundConfiguration = .clear()
             header.contentConfiguration = content
         }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView) { view, indexPath, item in

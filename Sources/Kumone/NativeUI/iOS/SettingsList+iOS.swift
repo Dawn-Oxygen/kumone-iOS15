@@ -249,6 +249,10 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         ) { [weak self] cell, _, indexPath in
             var content = UIListContentConfiguration.groupedHeader()
             content.text = self?.section(at: indexPath.section)?.header
+            // iOS 15: UICollectionViewCell with a contentConfiguration creates a
+            // _UISystemBackgroundView; its default backgroundConfiguration is nil
+            // and asserts "configuration != nil" during layout unless set explicitly.
+            cell.backgroundConfiguration = .clear()
             cell.contentConfiguration = content
         }
         let footer = UICollectionView.SupplementaryRegistration<UICollectionViewCell>(
@@ -256,6 +260,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
         ) { [weak self] cell, _, indexPath in
             var content = UIListContentConfiguration.groupedFooter()
             content.text = self?.section(at: indexPath.section)?.footer
+            cell.backgroundConfiguration = .clear()
             cell.contentConfiguration = content
         }
         dataSource.supplementaryViewProvider = { collectionView, kind, indexPath in
@@ -341,6 +346,7 @@ class SettingsListController: UIViewController, UICollectionViewDelegate {
             if row.subtitle != nil { content = subtitleContent(row, base: content) }
         }
         cell.contentConfiguration = content
+        cell.backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
         cell.accessories = accessories
         cell.accessibilityIdentifier = row.accessibilityIdentifier
         cell.accessibilityValue = row.accessibilityValue
@@ -441,6 +447,7 @@ final class SettingsToggleCell: UICollectionViewListCell {
             content.imageProperties.tintColor = row.imageTint ?? NativeTheme.accent
         }
         contentConfiguration = content
+        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
         if toggle.isOn != isOn { toggle.setOn(isOn, animated: window != nil) }
         toggle.isEnabled = row.isEnabled
         toggle.accessibilityLabel = row.title
@@ -482,6 +489,7 @@ final class SettingsMenuCell: UICollectionViewListCell {
         content.text = row.title
         content.textProperties.color = row.isEnabled ? .label : .secondaryLabel
         contentConfiguration = content
+        backgroundConfiguration = row.plainBackground ? .clear() : .listGroupedCell()
 
         var configuration = UIButton.Configuration.plain()
         configuration.title = value

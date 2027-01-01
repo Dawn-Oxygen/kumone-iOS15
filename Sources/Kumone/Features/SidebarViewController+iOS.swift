@@ -175,6 +175,7 @@ final class SidebarViewController: UIViewController, UICollectionViewDelegate {
             if section == .created {
                 content.directionalLayoutMargins.trailing = 44
             }
+            cell.backgroundConfiguration = .clear()
             cell.contentConfiguration = content
         }
         dataSource.supplementaryViewProvider = { collectionView, _, indexPath in

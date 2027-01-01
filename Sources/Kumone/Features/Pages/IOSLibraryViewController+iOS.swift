@@ -141,6 +141,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             content.textProperties.font = .preferredFont(forTextStyle: .body)
             if case .liked = item { content.textProperties.color = NativeTheme.accent }
             cell.contentConfiguration = content
+            cell.backgroundConfiguration = .listGroupedCell()
             cell.accessories = [.disclosureIndicator()]
         }
         let playlistRow = UICollectionView.CellRegistration<PlaylistRowCell, Item> { [weak self] cell, _, item in
@@ -185,6 +186,7 @@ final class IOSLibraryViewController: UIViewController, UICollectionViewDelegate
             if section == .created {
                 content.directionalLayoutMargins.trailing = 48
             }
+            cell.backgroundConfiguration = .clear()
             cell.contentConfiguration = content
         }
         dataSource.supplementaryViewProvider = { collectionView, _, indexPath in
@@ -299,6 +301,7 @@ private final class PlaylistRowCell: UICollectionViewListCell {
             row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
         ])
         separatorLayoutGuide.leadingAnchor.constraint(equalTo: labels.leadingAnchor).isActive = true
+        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -376,6 +379,7 @@ private final class ProfileRowCell: UICollectionViewListCell {
             row.bottomAnchor.constraint(equalTo: contentView.layoutMarginsGuide.bottomAnchor, constant: -4),
         ])
         isAccessibilityElement = true
+        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -428,6 +432,7 @@ private final class LoginRowCell: UICollectionViewListCell {
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityLabel = "\(title.text ?? "")，\(subtitle.text ?? "")"
+        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
@@ -462,6 +467,7 @@ private final class SyncedLoginsCell: UICollectionViewListCell {
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.addPinnedSubview(buttons, to: contentView.layoutMarginsGuide)
+        backgroundConfiguration = .listGroupedCell()
     }
 
     @available(*, unavailable)
